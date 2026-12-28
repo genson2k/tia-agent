@@ -257,6 +257,7 @@ priv struct TuiSlashCtx {
     plugin_count: u64,
     skill_count: u64,
     instruction_count: u64,
+    total_cost_usd: f64,
 }
 
 priv fn handle_tui_slash(
@@ -268,8 +269,11 @@ priv fn handle_tui_slash(
     mut checkpoints: CheckpointManager,
     mut policy_gate: PolicyGate,
     mut worktrees: WorktreeRegistry,
+    mut provider: tia_llm.ProviderConfig,
+    secrets: EnvSecrets,
+    mut swarm_cfg: SwarmSpawnConfig,
     mut swarm_counter: u64,
-    swarm_cfg: SwarmSpawnConfig,
+    mut compact_counter: u64,
     ctx: TuiSlashCtx,
     raw: str,
     inbox: std.sync.Channel<tia_tui.TuiMsg>,
@@ -292,6 +296,67 @@ priv fn handle_tui_slash(
     if cmd == "quit" {
         let _ = save_dag_status(session_path, dag)
         let _ = inbox.send(tia_tui.TuiMsg.Quit)
+        let _ = waker.wake()
+        return true
+    }
+    if cmd == "model" {
+        if arg.is_empty() {
+            let (ir, or): (f64, f64) = model_pricing_per_m(provider.model)
+            let cost_str: str = format_usd_fixed(ctx.total_cost_usd)
+            let sign: str = "$"
+            let card = tia_tui.TimelineItem {
+                kind: "plugin",
+                title: "Active Model & Cost Telemetry",
+                body: "model: ${provider.model}\npricing: ${sign}${ir}/M in · ${sign}${or}/M out\nsession cost: $cost_str\npresets: deepseek | claude | gpt | gpt-4o | ollama | mock",
+                badge: "MODEL",
+                is_error: false,
+                diff_lines: Vec.new<str>(),
+            }
+            let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+                active_branch: dag.active_branch.clone(),
+                branches: dag_branch_list(dag),
+                items: [card],
+                replace_items: false,
+                toast: "Model: ${provider.model} · cost $cost_str",
+                session_path: session_path.clone(),
+            })
+            let _ = waker.wake()
+            return true
+        }
+        let (next_prov, msg): (tia_llm.ProviderConfig, str) = hot_switch_provider(provider, secrets, arg)
+        provider = move next_prov
+        swarm_cfg.model = provider.model.clone()
+        swarm_cfg.base_url = provider.base_url.clone()
+        swarm_cfg.mock = provider.protocol is .Mock
+        swarm_cfg.protocol = match provider.protocol {
+            .AnthropicMessages => "anthropic",
+            _ => "openai",
+        }
+        let _ = inbox.send(tia_tui.TuiMsg.ModelSwitchSync {
+            model_name: provider.model.clone(),
+            toast: msg,
+        })
+        let _ = waker.wake()
+        return true
+    }
+    if cmd == "compact" {
+        compact_counter += 1u64
+        let csum: CompactSummary = compact_session_dag(mut dag, compact_counter)
+        let _ = save_dag_status(session_path, dag)
+        let items: Vec<tia_tui.TimelineItem> = timeline_items_from_dag(dag)
+        let toast: str = "Compacted → ${csum.branch_name} (${csum.before_nodes}→${csum.after_nodes} nodes · ${csum.before_tokens}→${csum.after_tokens} tok)"
+        let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+            active_branch: dag.active_branch.clone(),
+            branches: dag_branch_list(dag),
+            items: move items,
+            replace_items: true,
+            toast: toast,
+            session_path: session_path.clone(),
+        })
+        let _ = inbox.send(tia_tui.TuiMsg.CostSync {
+            total_cost_usd: ctx.total_cost_usd,
+            context_ratio: csum.context_ratio,
+        })
         let _ = waker.wake()
         return true
     }
@@ -912,6 +977,7 @@ priv fn run_tui_streaming(
     }
 
     let prov_copy: tia_llm.ProviderConfig = provider.clone()
+    let env_secrets: EnvSecrets = EnvSecrets.capture()
     let spath_copy: str = session_path.clone()
     let ppath_copy: str = plugin_path.clone()
     let skpath_copy: str = skill_path.clone()
@@ -939,6 +1005,7 @@ priv fn run_tui_streaming(
                 .Some(d) => d,
                 .None => tia_core.SessionDag.new(),
             }
+            let active_prov: tia_llm.ProviderConfig = prov_copy.clone()
             let reg: tia_tools.ToolRegistry = tia_tools.ToolRegistry.new()
             let plugins_opt: Result<tia_dynamic.PluginHost, tia_dynamic.PluginError> =
                 try tia_dynamic.PluginHost.new(200000u64)
@@ -1011,20 +1078,22 @@ priv fn run_tui_streaming(
             let turn_num: u64 = work_dag.nodes.len()
             let wave_counter: u64 = 0u64
             let swarm_counter: u64 = 0u64
+            let compact_counter: u64 = 0u64
+            let total_cost_usd: f64 = 0.0
             let checkpoints: CheckpointManager = CheckpointManager.new()
             let policy_gate: PolicyGate = PolicyGate.new(policy_mode)
             let worktrees: WorktreeRegistry = WorktreeRegistry.new()
-            let wire_str: str = match prov_copy.protocol {
+            let wire_str: str = match active_prov.protocol {
                 .AnthropicMessages => "anthropic",
                 _ => "openai",
             }
             let swarm_cfg = SwarmSpawnConfig {
                 exe_path: resolve_self_exe(),
-                model: prov_copy.model.clone(),
-                base_url: prov_copy.base_url.clone(),
+                model: active_prov.model.clone(),
+                base_url: active_prov.base_url.clone(),
                 protocol: wire_str,
                 plugin_path: ppath_copy.clone(),
-                mock: prov_copy.protocol is .Mock,
+                mock: active_prov.protocol is .Mock,
                 isolated: isolated_swarm,
                 timeout_ms: 90000u64,
             }
@@ -1038,8 +1107,9 @@ priv fn run_tui_streaming(
                     plugin_count: plugin_count,
                     skill_count: skill_count,
                     instruction_count: instruction_count,
+                    total_cost_usd: total_cost_usd,
                 }
-                if handle_tui_slash(mut work_dag, reg, mcp_reg, mut plugins, skills, mut checkpoints, mut policy_gate, mut worktrees, mut swarm_counter, swarm_cfg, slash_ctx, next_prompt, inbox, ctrl_ch, waker_sse) {
+                if handle_tui_slash(mut work_dag, reg, mcp_reg, mut plugins, skills, mut checkpoints, mut policy_gate, mut worktrees, mut active_prov, env_secrets, mut swarm_cfg, mut swarm_counter, mut compact_counter, slash_ctx, next_prompt, inbox, ctrl_ch, waker_sse) {
                     continue
                 }
                 // Clear any stale cancel signals before starting a new turn
@@ -1086,7 +1156,7 @@ priv fn run_tui_streaming(
                         stream: true,
                     }
                     let res: Result<tia_llm.LlmResponse, tia_llm.LlmError> = try tia_llm.stream_http_cancellable(
-                        prov_copy,
+                        active_prov,
                         req,
                         || -> bool { poll_turn_cancelled(mut policy_gate, ctrl_ch, mut turn_cancelled) },
                         { delta =>
@@ -1298,6 +1368,12 @@ priv fn run_tui_streaming(
                     let end_ns: u64 = std.perf.now_ns()
                     let total_ms: u64 = (end_ns - start_ns) / 1000000u64
                     let ttft_ms: u64 = if first_ns > start_ns { (first_ns - start_ns) / 1000000u64 } else { total_ms }
+                    total_cost_usd += estimate_turn_cost_usd(active_prov.model, total_in, total_out)
+                    let cur_ratio: f32 = ((total_in + total_out).to_f32() / 128000.0) + 0.05
+                    let _ = inbox.send(tia_tui.TuiMsg.CostSync {
+                        total_cost_usd: total_cost_usd,
+                        context_ratio: if cur_ratio > 1.0 { 1.0 } else { cur_ratio },
+                    })
                     let _ = inbox.send(tia_tui.TuiMsg.StreamComplete {
                         input_tokens: total_in,
                         output_tokens: total_out,

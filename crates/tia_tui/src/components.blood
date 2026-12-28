@@ -96,6 +96,18 @@ pub fn builtin_slash_suggestions() -> Vec<SlashSuggestion> {
         needs_arg: false,
     })
     out.push(SlashSuggestion {
+        name: "/model",
+        usage: "/model <deepseek|claude|gpt|ollama|mock|id>",
+        description: "Hot-switch LLM provider/model live without restarting TUI",
+        needs_arg: true,
+    })
+    out.push(SlashSuggestion {
+        name: "/compact",
+        usage: "/compact",
+        description: "Compact SessionDag context onto a clean summary branch",
+        needs_arg: false,
+    })
+    out.push(SlashSuggestion {
         name: "/policy",
         usage: "/policy <supervised|auto|full>",
         description: "Switch runtime approval policy gate live",
@@ -331,6 +343,7 @@ pub struct NeonHeaderProps {
     pub phase_label: str,
     pub spinner: str,
     pub tok_rate: str,
+    pub cost_usd: str,
     pub ctx_ratio: f32,
     pub shimmer_phase: f32,
 }
@@ -402,6 +415,10 @@ pub fn draw_neon_header<Msg>(
             v.text(
                 tok_rate,
                 tui.TextOptions { foreground: neon_emerald(), bold: true },
+            )
+            v.text(
+                props.cost_usd,
+                tui.TextOptions { foreground: neon_amber(), bold: true },
             )
             v.text("ctx", tui.TextOptions { foreground: ink_muted() })
             v.text(

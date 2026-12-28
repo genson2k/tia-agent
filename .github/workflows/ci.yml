@@ -1,0 +1,46 @@
+name: TIA-Agent CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Blood check, lint (0/0/0), test & native smoke
+    runs-on: ubuntu-latest
+    env:
+      BLOOD_VERSION: "0.0.25"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Blood toolchain
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh | sh
+          echo "$HOME/.local/blood" >> "$GITHUB_PATH"
+          "$HOME/.local/blood/blood" --version
+
+      - name: Type & effect check (blood check)
+        run: blood check
+
+      - name: Zero-warning lint gate (blood lint)
+        run: blood lint
+
+      - name: Full workspace test suite (blood test)
+        run: blood test
+
+      - name: Build native binary (tia)
+        run: |
+          blood build tia_cli.main -o ./tia
+          ls -lh ./tia
+
+      - name: Native CLI & MCP stdio smoke tests
+        run: |
+          ./tia --version
+          ./tia --demo | grep -q "TIA"
+          printf '{"cmd":"status"}\n{"cmd":"quit"}\n' | ./tia --rpc --mock | grep -q '"ok":true'
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"ci","version":"1.0"}}}\n{"jsonrpc":"2.0","method":"notifications/initialized"}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' \
+            | ./tia --mcp-stdio --plugin plugins/example_audit.lua \
+            | grep -q '"checkpoint_undo"'

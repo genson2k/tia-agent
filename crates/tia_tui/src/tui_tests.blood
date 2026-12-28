@@ -597,3 +597,29 @@ test "permission approval modal renders, routes a/l/d keys, and Esc cancels acti
     assert state.pending_controls.len() == 2u64
     assert state.pending_controls[1] == TuiControl.CancelTurn
 }
+
+test "cost $ odometer smoothly rolls on header and /model + /compact appear in slash popup" {
+    let state: TuiState = TuiState.live("deepseek-v4p1-flash", "")
+    let _ = update(mut state, TuiMsg.ModelSwitchSync {
+        model_name: "claude-sonnet-4-5",
+        toast: "Switched model → claude-sonnet-4-5",
+    })
+    let _ = update(mut state, TuiMsg.CostSync {
+        total_cost_usd: 0.0125,
+        context_ratio: 0.25,
+    })
+    for _ in 0..90u64 {
+        let _ = update(mut state, TuiMsg.Tick { dt_ms: 16u64 })
+    }
+    state.input.set_text("/mo")
+    let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(110u16, 28u16)
+    app.draw { mut v => draw(mut state, mut v) }
+    assert app.contains("claude-sonnet-4-5")
+    assert app.contains("$0.0125")
+    assert app.contains("/model <deepseek|claude|gpt|ollama|mock|id>")
+
+    state.input.set_text("/com")
+    let app2: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(110u16, 28u16)
+    app2.draw { mut v => draw(mut state, mut v) }
+    assert app2.contains("/compact")
+}

@@ -51,6 +51,8 @@ pub enum TuiMsg {
     ApprovalResolve { request_id: u64, choice: ApprovalChoice },
     CancelTurn,
     PolicySync { policy_mode: str },
+    ModelSwitchSync { model_name: str, toast: str },
+    CostSync { total_cost_usd: f64, context_ratio: f32 },
     PluginMetaSync { plugin_count: u64, skill_count: u64, slash_extras: Vec<SlashSuggestion> },
     ToolCardAdd { kind: str, title: str, body: str, badge: str, is_error: bool, diff_lines: Vec<str> },
     ScrollBy { delta: i64 },
@@ -104,6 +106,8 @@ pub struct TuiState {
     pub context_ratio: f32,
     pub motion: tia_motion.MotionState,
     pub tok_counter: tia_motion.SmoothCounter,
+    pub cost_counter: tia_motion.SmoothCounter,
+    pub total_cost_usd: f64,
     pub pacer: tia_motion.StreamPacer,
     pub stream_rendered: str,
     pub stream_thinking: str,
@@ -201,6 +205,8 @@ pub fn TuiState.new(model_name: str) -> TuiState {
         context_ratio: 0.0,
         motion: tia_motion.MotionState.new(),
         tok_counter: tia_motion.SmoothCounter.new(),
+        cost_counter: tia_motion.SmoothCounter.new(),
+        total_cost_usd: 0.0,
         pacer: tia_motion.StreamPacer.new(),
         stream_rendered: "",
         stream_thinking: "",
@@ -364,6 +370,7 @@ pub fn TuiState.demo() -> TuiState {
     let cmds: Vec<CommandEntry> = demo_commands()
     let motion: tia_motion.MotionState = tia_motion.MotionState.new()
     let tok_counter: tia_motion.SmoothCounter = tia_motion.SmoothCounter.at(142.0)
+    let cost_counter: tia_motion.SmoothCounter = tia_motion.SmoothCounter.at(42.0)
     let pacer: tia_motion.StreamPacer = tia_motion.StreamPacer.new()
     tia_motion.push_chunk(
         mut pacer,
@@ -412,6 +419,8 @@ pub fn TuiState.demo() -> TuiState {
         context_ratio: 0.42,
         motion: move motion,
         tok_counter: move tok_counter,
+        cost_counter: move cost_counter,
+        total_cost_usd: 0.0042,
         pacer: move pacer,
         stream_rendered: "",
         stream_thinking: "",
@@ -442,11 +451,25 @@ pub fn TuiState.demo() -> TuiState {
     s
 }
 
+/// Format a smooth odometer value in tenths-of-a-mill (1 unit = $0.0001) as `$0.0000`.
+pub fn format_cost_odometer(counter: tia_motion.SmoothCounter) -> str {
+    let raw: u64 = tia_motion.display_u64(counter)
+    let dollars: u64 = raw / 10000u64
+    let frac: u64 = raw % 10000u64
+    let d3: u64 = frac / 1000u64
+    let d2: u64 = (frac / 100u64) % 10u64
+    let d1: u64 = (frac / 10u64) % 10u64
+    let d0: u64 = frac % 10u64
+    let sign: str = "$"
+    "${sign}${dollars}.${d3}${d2}${d1}${d0}"
+}
+
 /// Pure projection of `TuiState` onto the retained `View<TuiMsg>`.
 pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
     let spinner: str = tia_motion.spinner_frame(tia_motion.SpinnerTheme.Orbital, s.motion.elapsed_s)
     let shimmer: f32 = tia_motion.neon_shimmer_phase(s.motion.elapsed_s, 0.35)
     let tok_rate: str = tia_motion.format_rate(s.tok_counter)
+    let cost_usd: str = format_cost_odometer(s.cost_counter)
     let active_anim: bool = tia_motion.is_animating(s.motion)
     v.col(
         tui.Box {
@@ -464,6 +487,7 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
                 phase_label: s.phase_label.clone(),
                 spinner: spinner,
                 tok_rate: tok_rate,
+                cost_usd: cost_usd,
                 ctx_ratio: s.motion.context_fill.x,
                 shimmer_phase: shimmer,
             },
@@ -561,6 +585,7 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
             let dt_s: f32 = dt_ms.to_f32() / 1000.0
             let moving: bool = tia_motion.tick(mut s.motion, dt_s)
             let counter_moving: bool = tia_motion.step(mut s.tok_counter, dt_s)
+            let cost_moving: bool = tia_motion.step(mut s.cost_counter, dt_s)
             let chunk: str = tia_motion.drain_frame(mut s.pacer, dt_s)
             if !chunk.is_empty() {
                 s.stream_rendered.push(chunk)
@@ -580,7 +605,7 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
                 sync_tail_scroll(mut s)
             }
             s.context_ratio = s.motion.context_fill.x
-            if s.palette_open && s.palette_query.is_empty() && !moving && !counter_moving {
+            if s.palette_open && s.palette_query.is_empty() && !moving && !counter_moving && !cost_moving {
                 // Still redraw so streamed chunks appear smoothly.
             }
             tui.Action.Redraw
@@ -987,6 +1012,22 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
             s.policy_mode = policy_mode.clone()
             s.toast_text = "Policy gate: ${s.policy_mode}"
             tia_motion.trigger_toast(mut s.motion)
+            tui.Action.Redraw
+        }
+        .ModelSwitchSync { model_name, toast } => {
+            s.model_name = model_name.clone()
+            s.toast_text = toast.clone()
+            tia_motion.trigger_toast(mut s.motion)
+            tui.Action.Redraw
+        }
+        .CostSync { total_cost_usd, context_ratio } => {
+            s.total_cost_usd = total_cost_usd
+            let scaled: f32 = (total_cost_usd * 10000.0).to_f32()
+            tia_motion.set_target(mut s.cost_counter, scaled)
+            if context_ratio >= 0.0 {
+                let clamped: f32 = if context_ratio > 1.0 { 1.0 } else { context_ratio }
+                tia_motion.set_context_ratio(mut s.motion, clamped)
+            }
             tui.Action.Redraw
         }
         .PluginMetaSync { plugin_count, skill_count, slash_extras } => {

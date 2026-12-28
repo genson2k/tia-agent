@@ -1,0 +1,233 @@
+namespace tia_cli
+
+// ============================================================================
+// Live Model Hot-Switch (`/model`), USD Cost Telemetry, & `/compact` Optimizer
+// ============================================================================
+
+/// Summary produced when compacting the active SessionDag lineage onto a clean branch.
+@derive(Eq, Show)
+pub struct CompactSummary {
+    pub branch_name: str,
+    pub before_nodes: u64,
+    pub after_nodes: u64,
+    pub before_tokens: u64,
+    pub after_tokens: u64,
+    pub context_ratio: f32,
+}
+
+/// Per-million-token `(input_usd_per_m, output_usd_per_m)` pricing heuristic by model name.
+pub fn model_pricing_per_m(model: str) -> (f64, f64) {
+    let lower: str = model.trim().lower()
+    if lower.contains("mock") || lower.contains("ollama") || lower.contains("qwen") || lower.contains("llama3") {
+        return (0.0, 0.0)
+    }
+    if lower.contains("deepseek") {
+        return (0.28, 0.42)
+    }
+    if lower.contains("claude") {
+        if lower.contains("haiku") {
+            return (0.80, 4.00)
+        }
+        if lower.contains("opus") {
+            return (15.00, 75.00)
+        }
+        return (3.00, 15.00)
+    }
+    if lower.contains("gpt-4o-mini") {
+        return (0.15, 0.60)
+    }
+    if lower.contains("gpt-4o") || lower.contains("gpt-4") {
+        return (2.50, 10.00)
+    }
+    if lower.contains("gemini") {
+        return (0.35, 1.05)
+    }
+    (0.50, 1.50)
+}
+
+/// Compute estimated USD cost for one turn's input + output tokens.
+pub fn estimate_turn_cost_usd(model: str, input_tokens: u64, output_tokens: u64) -> f64 {
+    let (in_rate, out_rate): (f64, f64) = model_pricing_per_m(model)
+    (input_tokens.to_f64() * in_rate + output_tokens.to_f64() * out_rate) / 1000000.0
+}
+
+/// Format USD with exact 4 decimal places (`$0.0000`) without float scientific notation.
+pub fn format_usd_fixed(usd: f64) -> str {
+    let clamped: f64 = if usd < 0.0 { 0.0 } else { usd }
+    let scaled: u64 = (clamped * 10000.0 + 0.5).to_u64()
+    let dollars: u64 = scaled / 10000u64
+    let frac: u64 = scaled % 10000u64
+    let d3: u64 = frac / 1000u64
+    let d2: u64 = (frac / 100u64) % 10u64
+    let d1: u64 = (frac / 10u64) % 10u64
+    let d0: u64 = frac % 10u64
+    let sign: str = "$"
+    "${sign}${dollars}.${d3}${d2}${d1}${d0}"
+}
+
+/// Snapshot of provider environment variables captured on the main thread
+/// before spawning concurrent tasks (avoids non-shareable POSIX `getenv` in workers).
+pub struct EnvSecrets {
+    pub fw_api_key: str,
+    pub fw_base_url: str,
+    pub fw_model: str,
+    pub anthropic_api_key: str,
+    pub openai_api_key: str,
+}
+
+priv fn env_or_empty(name: str) -> str needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(v) => v.trim().clone(),
+        .None => "",
+    }
+}
+
+pub fn EnvSecrets.capture() -> EnvSecrets needs { std.sys.Env } {
+    EnvSecrets {
+        fw_api_key: env_or_empty("FW_API_KEY"),
+        fw_base_url: env_or_empty("FIREWORKS_BASE_URL"),
+        fw_model: env_or_empty("FIREWORKS_MODEL"),
+        anthropic_api_key: env_or_empty("ANTHROPIC_API_KEY"),
+        openai_api_key: env_or_empty("OPENAI_API_KEY"),
+    }
+}
+
+/// Hot-switch the active `ProviderConfig` from a preset alias (`deepseek`, `claude`, `gpt`,
+/// `gpt-4o`, `ollama`, `mock`) or an explicit model identifier while preserving credentials.
+pub fn hot_switch_provider(
+    current: tia_llm.ProviderConfig,
+    secrets: EnvSecrets,
+    spec: str,
+) -> (tia_llm.ProviderConfig, str) {
+    let trimmed: str = spec.trim().clone()
+    let lower: str = trimmed.lower()
+    if lower == "mock" {
+        let next = tia_llm.ProviderConfig {
+            protocol: .Mock,
+            base_url: "",
+            api_key: "",
+            model: "tia-mock",
+            max_tokens: current.max_tokens,
+            temperature_milli: current.temperature_milli,
+        }
+        return (move next, "Switched model → tia-mock (deterministic mock, $0/M)")
+    }
+    if lower == "deepseek" || lower == "fireworks" {
+        let fw_key: str = secrets.fw_api_key.clone()
+        let fw_base: str = secrets.fw_base_url.clone()
+        let fw_model: str = secrets.fw_model.clone()
+        let resolved_base: str = if fw_base.is_empty() { "https://api.fireworks.ai/inference" } else { fw_base }
+        let resolved_model: str = if fw_model.is_empty() { "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast" } else { fw_model }
+        let proto: tia_llm.WireProtocol = if fw_key.is_empty() { .Mock } else { .OpenAiChat }
+        let note: str = if fw_key.is_empty() { " (FW_API_KEY unset → mock fallback)" } else { " (Fireworks)" }
+        let next = tia_llm.ProviderConfig {
+            protocol: proto,
+            base_url: resolved_base,
+            api_key: fw_key,
+            model: resolved_model.clone(),
+            max_tokens: current.max_tokens,
+            temperature_milli: current.temperature_milli,
+        }
+        return (move next, "Switched model → ${resolved_model}${note}")
+    }
+    if lower == "claude" || lower == "anthropic" {
+        let ant_key: str = secrets.anthropic_api_key.clone()
+        let proto: tia_llm.WireProtocol = if ant_key.is_empty() { .Mock } else { .AnthropicMessages }
+        let note: str = if ant_key.is_empty() { " (ANTHROPIC_API_KEY unset → mock fallback)" } else { " (Anthropic)" }
+        let next = tia_llm.ProviderConfig {
+            protocol: proto,
+            base_url: "",
+            api_key: ant_key,
+            model: "claude-sonnet-4-5",
+            max_tokens: current.max_tokens,
+            temperature_milli: current.temperature_milli,
+        }
+        return (move next, "Switched model → claude-sonnet-4-5${note}")
+    }
+    if lower == "gpt" || lower == "openai" || lower == "gpt-4o-mini" || lower == "gpt-4o" {
+        let oa_key: str = secrets.openai_api_key.clone()
+        let mname: str = if lower == "gpt-4o" { "gpt-4o" } else { "gpt-4o-mini" }
+        let proto: tia_llm.WireProtocol = if oa_key.is_empty() { .Mock } else { .OpenAiChat }
+        let note: str = if oa_key.is_empty() { " (OPENAI_API_KEY unset → mock fallback)" } else { " (OpenAI)" }
+        let next = tia_llm.ProviderConfig {
+            protocol: proto,
+            base_url: "",
+            api_key: oa_key,
+            model: mname.clone(),
+            max_tokens: current.max_tokens,
+            temperature_milli: current.temperature_milli,
+        }
+        return (move next, "Switched model → ${mname}${note}")
+    }
+    if lower == "ollama" {
+        let next = tia_llm.ProviderConfig {
+            protocol: .OpenAiChat,
+            base_url: "http://127.0.0.1:11434/v1",
+            api_key: "ollama",
+            model: "qwen2.5-coder:14b",
+            max_tokens: current.max_tokens,
+            temperature_milli: current.temperature_milli,
+        }
+        return (move next, "Switched model → qwen2.5-coder:14b (Ollama local, $0/M)")
+    }
+    // Custom explicit model name on the currently active provider
+    let next = tia_llm.ProviderConfig {
+        protocol: current.protocol,
+        base_url: current.base_url.clone(),
+        api_key: current.api_key.clone(),
+        model: trimmed.clone(),
+        max_tokens: current.max_tokens,
+        temperature_milli: current.temperature_milli,
+    }
+    (move next, "Switched model → $trimmed")
+}
+
+/// Actively compact the current `SessionDag` lineage onto a fresh branch `compact-<seq>`
+/// (preserving the full pre-compaction branch for `/checkout` time-travel).
+pub fn compact_session_dag(mut dag: tia_core.SessionDag, compact_seq: u64) -> CompactSummary {
+    let lineage: Vec<tia_core.SessionNode> = tia_core.active_lineage(dag)
+    let before_nodes: u64 = lineage.len()
+    let before_tokens: u64 = 0u64
+    for n in lineage {
+        before_tokens += n.message.estimated_tokens
+    }
+    let old_branch: str = dag.active_branch.clone()
+    let tight = tia_core.BudgetConfig {
+        max_tokens: 4096u64,
+        reserve_output_tokens: 1024u64,
+        decay_lambda: 0.15,
+        head_lines: 6u64,
+        tail_lines: 6u64,
+    }
+    let (kept_msgs, plan) = tia_core.plan_context(lineage.view_of(), tight)
+    let tail_keep: u64 = if kept_msgs.len() > 4u64 { 4u64 } else { kept_msgs.len() }
+    let start_keep: u64 = kept_msgs.len() - tail_keep
+    let dropped: u64 = if before_nodes > tail_keep { before_nodes - tail_keep } else { 0u64 }
+
+    let summary_txt: str = "[Compacted branch '$old_branch' · summarized $dropped earlier node(s), pruned ${plan.dropped_node_ids.len()}, kept $tail_keep recent message(s) · prior est. $before_tokens tok]"
+    let new_branch: str = "compact-$compact_seq"
+    dag.active_branch = new_branch.clone()
+    dag.head = .None
+
+    let turn_base: u64 = dag.nodes.len() + 1u64
+    let _ = tia_core.append(mut dag, tia_core.message_text(.Assistant, summary_txt, true), turn_base)
+    for i in start_keep..kept_msgs.len() {
+        let _ = tia_core.append(mut dag, kept_msgs[i].clone(), turn_base)
+    }
+
+    let after_lineage: Vec<tia_core.SessionNode> = tia_core.active_lineage(dag)
+    let after_tokens: u64 = 0u64
+    for n in after_lineage {
+        after_tokens += n.message.estimated_tokens
+    }
+    let raw_ratio: f32 = (after_tokens.to_f32() / 128000.0) + 0.02
+    let ratio: f32 = if raw_ratio > 1.0 { 1.0 } else { raw_ratio }
+    CompactSummary {
+        branch_name: new_branch,
+        before_nodes: before_nodes,
+        after_nodes: after_lineage.len(),
+        before_tokens: before_tokens,
+        after_tokens: after_tokens,
+        context_ratio: ratio,
+    }
+}

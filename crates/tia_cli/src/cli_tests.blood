@@ -768,3 +768,50 @@ test "isolated git worktree lifecycle: create 2 parallel worktrees, commit, LCA 
         let _ = try std.sys.Process.run_status(rm_cmd)
     }
 }
+
+test "model hot-switch presets, USD cost estimator, and /compact SessionDag compaction work cleanly" {
+    let deepseek_usd: f64 = estimate_turn_cost_usd("deepseek-v4p1-flash", 1000000u64, 1000000u64)
+    assert deepseek_usd > 0.69 && deepseek_usd < 0.71
+    assert format_usd_fixed(0.0042) == "$0.0042"
+    assert format_usd_fixed(1.23456) == "$1.2346"
+    assert estimate_turn_cost_usd("qwen2.5-coder:14b", 500000u64, 500000u64) == 0.0
+
+    let secrets = EnvSecrets {
+        fw_api_key: "",
+        fw_base_url: "",
+        fw_model: "",
+        anthropic_api_key: "",
+        openai_api_key: "",
+    }
+    let base = tia_llm.ProviderConfig {
+        protocol: .Mock,
+        base_url: "",
+        api_key: "",
+        model: "tia-mock",
+        max_tokens: 1024u64,
+        temperature_milli: 200u64,
+    }
+    let (p_ol, m_ol) = hot_switch_provider(base, secrets, "ollama")
+    assert p_ol.model == "qwen2.5-coder:14b" && p_ol.base_url.contains("11434") && m_ol.contains("Ollama")
+    let (p_cust, m_cust) = hot_switch_provider(p_ol, secrets, "custom-coder-7b")
+    assert p_cust.model == "custom-coder-7b" && m_cust.contains("custom-coder-7b")
+    let (p_mk, _) = hot_switch_provider(p_cust, secrets, "mock")
+    assert p_mk.protocol is .Mock
+
+    // Active /compact preserves original main branch and shrinks active lineage onto compact-1
+    let dag: tia_core.SessionDag = tia_core.SessionDag.new()
+    for i in 1..9u64 {
+        let _ = tia_core.append(mut dag, tia_core.message_text(.User, "User question #$i with context details", false), i)
+        let _ = tia_core.append(mut dag, tia_core.message_text(.Assistant, "Assistant detailed answer #$i", false), i)
+    }
+    assert tia_core.active_lineage(dag).len() == 16u64
+    let csum: CompactSummary = compact_session_dag(mut dag, 1u64)
+    assert csum.branch_name == "compact-1"
+    assert dag.active_branch == "compact-1"
+    assert csum.before_nodes == 16u64
+    assert csum.after_nodes == 5u64
+    assert csum.after_tokens < csum.before_tokens
+    // Original main branch is still intact for time-travel!
+    tia_core.checkout_branch(mut dag, "main")?
+    assert tia_core.active_lineage(dag).len() == 16u64
+}
