@@ -89,6 +89,8 @@ pub struct NeonHeaderProps {
 pub fn draw_neon_header<Msg>(
     mut v: tui.View<Msg>,
     props: NeonHeaderProps,
+    move on_palette: Msg,
+    move on_drawer: Msg,
 ) {
     let model: str = props.model
     let branch: str = props.branch
@@ -119,6 +121,7 @@ pub fn draw_neon_header<Msg>(
                     bold: true,
                 },
             )
+            v.on_click(move on_palette)
             v.text(
                 spinner,
                 tui.TextOptions { foreground: neon_cyan(), bold: true },
@@ -135,6 +138,7 @@ pub fn draw_neon_header<Msg>(
                     bold: true,
                 },
             )
+            v.on_click(move on_drawer)
             v.text(
                 "· $phase_label",
                 tui.TextOptions { foreground: ink_muted() },
@@ -161,13 +165,15 @@ pub fn draw_neon_header<Msg>(
     }
 }
 
-/// Draw the scrollable timeline stream: cards, tool badges, streaming text with cyan cursor,
-/// and syntax-tinted diff hunks gated by spring reveal visibility.
+/// Draw the scrollable timeline stream: clickable cards, tool badges, streaming text
+/// with cyan cursor, and syntax-tinted diff hunks gated by spring reveal visibility.
 pub fn draw_timeline<Msg>(
     mut v: tui.View<Msg>,
     items: [TimelineItem],
     streaming_text: str,
     motion_state: tia_motion.MotionState,
+    selected_item: Option<u64>,
+    on_select: fn(u64) -> Msg,
 ) {
     let total_hunks: u64 = count_diff_hunks(items)
     let hunk_cursor: u64 = 0
@@ -187,6 +193,10 @@ pub fn draw_timeline<Msg>(
     ) { mut v =>
         for i in 0..n {
             let item: TimelineItem = items[i]
+            let is_selected: bool = match selected_item {
+                .Some(si) => si == i,
+                .None => false,
+            }
             let accent: tui.Color = if item.is_error {
                 neon_rose()
             } else if item.kind == "diff" {
@@ -198,14 +208,16 @@ pub fn draw_timeline<Msg>(
             } else {
                 neon_cyan()
             }
+            let card_bg: tui.Color = if is_selected { bg_elevated() } else { bg_surface() }
+            let card_border: tui.Border = if is_selected { .LeftThick } else { .LeftThin }
             v.col_keyed(
                 "timeline_item_$i",
                 tui.Box {
                     width: .Fill,
                     height: .Hug,
-                    background: bg_surface(),
-                    border: .LeftThin,
-                    border_color: accent,
+                    background: card_bg,
+                    border: card_border,
+                    border_color: if is_selected { neon_magenta() } else { accent },
                     padding: .x(1),
                     gap: 0,
                 },
@@ -214,6 +226,9 @@ pub fn draw_timeline<Msg>(
                     "timeline_item_head_$i",
                     tui.Box { width: .Fill, height: .fixed(1), gap: 1 },
                 ) { mut v =>
+                    if is_selected {
+                        v.text("▸", tui.TextOptions { foreground: neon_magenta(), bold: true })
+                    }
                     if !item.badge.is_empty() {
                         v.badge(
                             item.badge,
@@ -271,13 +286,14 @@ pub fn draw_timeline<Msg>(
                             line,
                             tui.TextOptions {
                                 foreground: fg,
-                                background: bg_surface(),
+                                background: card_bg,
                                 bold,
                             },
                         )
                     }
                 }
             }
+            v.on_click(on_select(i))
         }
         if !streaming_text.is_empty() {
             v.col_keyed(
@@ -333,6 +349,7 @@ pub fn draw_branch_drawer<Msg>(
     branches: [str],
     plugin_count: u64,
     active_tools: u64,
+    on_branch: fn(u64) -> Msg,
 ) {
     if cols < 4 {
         return
@@ -367,13 +384,24 @@ pub fn draw_branch_drawer<Msg>(
                 let is_active: bool = name == active_branch
                 let marker: str = if is_active { "●" } else { "○" }
                 let fg: tui.Color = if is_active { neon_emerald() } else { ink_muted() }
-                v.text(
-                    "$marker $name",
-                    tui.TextOptions {
-                        foreground: fg,
-                        bold: is_active,
+                v.row_keyed(
+                    "branch_row_$i",
+                    tui.Box {
+                        width: .Fill,
+                        height: .fixed(1),
+                        background: if is_active { bg_surface() } else { bg_elevated() },
                     },
-                )
+                ) { mut v =>
+                    v.text(
+                        "$marker $name",
+                        tui.TextOptions {
+                            foreground: fg,
+                            background: if is_active { bg_surface() } else { bg_elevated() },
+                            bold: is_active,
+                        },
+                    )
+                }
+                v.on_click(on_branch(i))
             }
             v.text(
                 "────────────",
@@ -399,6 +427,7 @@ pub fn draw_command_palette<Msg>(
     selected_idx: u64,
     open_height: u64,
     move on_close: Msg,
+    on_pick: fn(u64) -> Msg,
 ) {
     if open_height == 0 {
         return
@@ -498,6 +527,7 @@ pub fn draw_command_palette<Msg>(
                         },
                     )
                 }
+                v.on_click(on_pick(r))
             }
         }
     }
@@ -572,7 +602,7 @@ pub fn draw_footer<Msg>(
             }
         }
         v.text(
-            "Ctrl+K Palette · Ctrl+B Branches · Ctrl+T Demo · q Quit",
+            "Ctrl+K Palette · Ctrl+B Branches · Wheel/Click · q Quit",
             tui.TextOptions { foreground: ink_muted(), dim: true },
         )
     }

@@ -15,6 +15,8 @@ pub enum TuiMsg {
     TriggerDemoStep,
     DismissToast,
     SwitchBranch { idx: u64 },
+    SelectItem { idx: u64 },
+    PickPaletteItem { idx: u64 },
     StreamStart { prompt: str },
     StreamTextDelta { delta: str, tok_per_sec: f32 },
     StreamThinkingDelta { delta: str },
@@ -52,6 +54,7 @@ pub struct TuiState {
     pub stream_thinking: str,
     pub stream_done: bool,
     pub follow_tail: bool,
+    pub selected_item: Option<u64>,
     pub demo_step: u64,
 }
 
@@ -114,8 +117,21 @@ pub fn TuiState.new(model_name: str) -> TuiState {
         stream_thinking: "",
         stream_done: false,
         follow_tail: true,
+        selected_item: .None,
         demo_step: 0u64,
     }
+}
+
+priv fn msg_select_item(idx: u64) -> TuiMsg {
+    TuiMsg.SelectItem { idx }
+}
+
+priv fn msg_switch_branch(idx: u64) -> TuiMsg {
+    TuiMsg.SwitchBranch { idx }
+}
+
+priv fn msg_pick_palette(idx: u64) -> TuiMsg {
+    TuiMsg.PickPaletteItem { idx }
 }
 
 priv fn estimate_timeline_rows(s: TuiState) -> f32 {
@@ -265,6 +281,7 @@ pub fn TuiState.demo() -> TuiState {
         stream_thinking: "",
         stream_done: false,
         follow_tail: false,
+        selected_item: .None,
         demo_step: 0u64,
     }
 
@@ -304,6 +321,8 @@ pub fn draw(s: TuiState, mut v: tui.View<TuiMsg>) {
                 ctx_ratio: s.motion.context_fill.x,
                 shimmer_phase: shimmer,
             },
+            TuiMsg.TogglePalette,
+            TuiMsg.ToggleDrawer,
         )
         v.col_keyed(
             "main_body",
@@ -314,7 +333,14 @@ pub fn draw(s: TuiState, mut v: tui.View<TuiMsg>) {
                 gap: 0,
             },
         ) { mut v =>
-            draw_timeline(mut v, s.items.view_of(), s.stream_rendered, s.motion)
+            draw_timeline(
+                mut v,
+                s.items.view_of(),
+                s.stream_rendered,
+                s.motion,
+                s.selected_item,
+                msg_select_item,
+            )
             let dcols: u64 = tia_motion.drawer_cols(s.motion)
             if s.drawer_open || dcols > 0 {
                 draw_branch_drawer(
@@ -324,6 +350,7 @@ pub fn draw(s: TuiState, mut v: tui.View<TuiMsg>) {
                     s.branches.view_of(),
                     s.plugin_count,
                     s.active_tools,
+                    msg_switch_branch,
                 )
             }
         }
@@ -344,6 +371,7 @@ pub fn draw(s: TuiState, mut v: tui.View<TuiMsg>) {
                     s.palette_selected,
                     pheight,
                     TuiMsg.TogglePalette,
+                    msg_pick_palette,
                 )
             }
         }
@@ -462,6 +490,42 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
             } else {
                 tui.Action.None
             }
+        }
+        .SelectItem { idx } => {
+            if s.items.get_cloned(idx) is .Some(item) {
+                s.selected_item = .Some(idx)
+                s.follow_tail = false
+                s.toast_text = "Selected #${idx + 1u64} · ${item.title}"
+                tia_motion.trigger_toast(mut s.motion)
+                tui.Action.Redraw
+            } else {
+                tui.Action.None
+            }
+        }
+        .PickPaletteItem { idx } => {
+            s.palette_selected = idx
+            let matches: Vec<u64> = filtered_command_indices(s.commands.view_of(), s.palette_query)
+            s.palette_open = false
+            tia_motion.close_palette(mut s.motion)
+            if matches.get_cloned(idx) is .Some(ci) {
+                if s.commands.get_cloned(ci) is .Some(cmd) {
+                    if cmd.name == "Toggle Drawer" || cmd.name == "Switch Branch" {
+                        return update(mut s, TuiMsg.ToggleDrawer)
+                    }
+                    if cmd.name == "Trigger Demo Step" {
+                        return update(mut s, TuiMsg.TriggerDemoStep)
+                    }
+                    if cmd.name == "Dismiss Toast" {
+                        return update(mut s, TuiMsg.DismissToast)
+                    }
+                    if cmd.name == "Quit" {
+                        return tui.Action.Quit
+                    }
+                    s.toast_text = "Ran command: ${cmd.name}"
+                    tia_motion.trigger_toast(mut s.motion)
+                }
+            }
+            tui.Action.Redraw
         }
         .StreamStart { prompt } => {
             s.phase_label = "CONNECTING"
@@ -585,8 +649,26 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
     }
 }
 
-/// Route a decoded terminal key event to state updates.
+/// Route a decoded terminal key or mouse event to state updates.
 pub fn on_key(mut s: TuiState, ev: terminal.Event) -> tui.Action {
+    match ev {
+        .Mouse { kind, .. } => {
+            if kind == terminal.MOUSE_SCROLL_UP {
+                if s.palette_open {
+                    return update(mut s, TuiMsg.PrevPaletteItem)
+                }
+                return update(mut s, TuiMsg.ScrollBy { delta: -3i64 })
+            }
+            if kind == terminal.MOUSE_SCROLL_DOWN {
+                if s.palette_open {
+                    return update(mut s, TuiMsg.NextPaletteItem)
+                }
+                return update(mut s, TuiMsg.ScrollBy { delta: 3i64 })
+            }
+            return tui.Action.None
+        }
+        _ => (),
+    }
     if tui.matches_chord(tui.chord('q', 0), ev) {
         return tui.Action.Quit
     }

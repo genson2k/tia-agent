@@ -162,3 +162,69 @@ test "tool wave cards, diff reveal, and spring scroll work smoothly" {
     app.draw { mut v => draw(state, mut v) }
     assert app.contains("DIFF")
 }
+
+test "mouse wheel scrolls smoothly and clicking cards or branches selects them" {
+    let state: TuiState = TuiState.demo()
+    for i in 0..8 {
+        let _ = update(mut state, TuiMsg.ToolCardAdd {
+            kind: "tool",
+            title: "tool_$i",
+            body: "output line $i\nsecond line $i",
+            badge: "TOOL",
+            is_error: false,
+            diff_lines: Vec.new<str>(),
+        })
+    }
+    // Mouse wheel down scrolls down via spring physics
+    let wdown: terminal.Event = terminal.Event.Mouse {
+        kind: terminal.MOUSE_SCROLL_DOWN,
+        button: 0u8,
+        col: 20u32,
+        row: 10u32,
+        mods: 0u8,
+    }
+    let _ = on_key(mut state, wdown)
+    let _ = on_key(mut state, wdown)
+    for i in 0..25 {
+        let _ = update(mut state, TuiMsg.Tick { dt_ms: 16u64 })
+    }
+    let y_down: u32 = tia_motion.scroll_row(state.motion)
+    assert y_down >= 5u32
+
+    // Mouse wheel up scrolls back toward top
+    let wup: terminal.Event = terminal.Event.Mouse {
+        kind: terminal.MOUSE_SCROLL_UP,
+        button: 0u8,
+        col: 20u32,
+        row: 10u32,
+        mods: 0u8,
+    }
+    let _ = on_key(mut state, wup)
+    let _ = on_key(mut state, wup)
+    for i in 0..35 {
+        let _ = update(mut state, TuiMsg.Tick { dt_ms: 16u64 })
+    }
+    assert tia_motion.scroll_row(state.motion) < y_down
+
+    // Click on first timeline card (row 2..3) via TestApp.click -> SelectItem
+    let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 28u16)
+    app.draw { mut v => draw(state, mut v) }
+    if app.click(10u16, 3u16) is .Some(mi) {
+        let _ = update(mut state, app.rt.view.msgs[mi.to_u64()])
+    }
+    assert state.selected_item is .Some(_)
+    app.draw { mut v => draw(state, mut v) }
+    assert app.contains("Selected #")
+
+    // Click branch badge / drawer branch row switches active branch
+    let _ = update(mut state, TuiMsg.ToggleDrawer)
+    for i in 0..25 {
+        let _ = update(mut state, TuiMsg.Tick { dt_ms: 16u64 })
+    }
+    app.draw { mut v => draw(state, mut v) }
+    // Drawer is anchored on the right (cols ~66..99); row 0="BRANCHES", row 1="○ main", row 3="○ fix/spring-retarget"
+    if app.click(80u16, 1u16) is .Some(mi) {
+        let _ = update(mut state, app.rt.view.msgs[mi.to_u64()])
+    }
+    assert state.active_branch == "main"
+}
