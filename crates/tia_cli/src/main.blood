@@ -23,6 +23,7 @@ MODES:
   --print <prompt>        Run one agentic turn and print reply + telemetry
   --stream <prompt>       Live real-time SSE token stream + 60fps pacer metrics + TUI frame
   --rpc                   Run headless NDJSON RPC loop on stdin/stdout
+  --mcp-stdio             Run as a native MCP JSON-RPC server over stdin/stdout
   --demo                  Render a live stepped Cyber-Neon TUI snapshot
   --tui [--prompt <txt>]  Launch interactive Cyber-Neon TUI with real-time SSE streaming
   -h, --help              Show this help
@@ -259,6 +260,7 @@ priv fn handle_tui_slash(
     reg: tia_tools.ToolRegistry,
     mut plugins: tia_dynamic.PluginHost,
     skills: tia_dynamic.SkillRegistry,
+    mut checkpoints: CheckpointManager,
     ctx: TuiSlashCtx,
     raw: str,
     inbox: std.sync.Channel<tia_tui.TuiMsg>,
@@ -280,6 +282,80 @@ priv fn handle_tui_slash(
     if cmd == "quit" {
         let _ = save_dag_status(session_path, dag)
         let _ = inbox.send(tia_tui.TuiMsg.Quit)
+        let _ = waker.wake()
+        return true
+    }
+    if cmd == "undo" {
+        match undo_last(mut checkpoints) {
+            .Some(rep) => {
+                let summary: str = format_undo_report(rep)
+                let details: str = ""
+                if !rep.restored_paths.is_empty() {
+                    details.push("restored: ${std.text.join(rep.restored_paths, ", ")}")
+                }
+                if !rep.removed_paths.is_empty() {
+                    if !details.is_empty() { details.push("\n") }
+                    details.push("removed: ${std.text.join(rep.removed_paths, ", ")}")
+                }
+                if !rep.failed_paths.is_empty() {
+                    if !details.is_empty() { details.push("\n") }
+                    details.push("failed: ${std.text.join(rep.failed_paths, ", ")}")
+                }
+                let card = tia_tui.TimelineItem {
+                    kind: "diff",
+                    title: "Checkpoint #${rep.checkpoint_id} Rolled Back (git:${rep.git_head})",
+                    body: if details.is_empty() { summary.clone() } else { details },
+                    badge: "UNDO",
+                    is_error: !rep.failed_paths.is_empty(),
+                    diff_lines: Vec.new<str>(),
+                }
+                let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+                    active_branch: dag.active_branch.clone(),
+                    branches: dag_branch_list(dag),
+                    items: [card],
+                    replace_items: false,
+                    toast: summary,
+                    session_path: session_path.clone(),
+                })
+                let _ = waker.wake()
+            },
+            .None => {
+                let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+                    active_branch: dag.active_branch.clone(),
+                    branches: dag_branch_list(dag),
+                    items: [],
+                    replace_items: false,
+                    toast: "Nothing to undo · no edit/write wave checkpoints yet",
+                    session_path: session_path.clone(),
+                })
+                let _ = waker.wake()
+            },
+        }
+        return true
+    }
+    if cmd == "checkpoints" {
+        let lines: Vec<str> = checkpoint_summary_lines(checkpoints)
+        let body_txt: str = if lines.is_empty() {
+            "No checkpoints captured yet (captured automatically before every edit/write wave)."
+        } else {
+            std.text.join(lines, "\n")
+        }
+        let card = tia_tui.TimelineItem {
+            kind: "plugin",
+            title: "Wave Checkpoints (${lines.len()})",
+            body: body_txt,
+            badge: "CKPT",
+            is_error: false,
+            diff_lines: Vec.new<str>(),
+        }
+        let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+            active_branch: dag.active_branch.clone(),
+            branches: dag_branch_list(dag),
+            items: [card],
+            replace_items: false,
+            toast: "${lines.len()} wave checkpoint(s) ready · press Ctrl+Z or u to undo",
+            session_path: session_path.clone(),
+        })
         let _ = waker.wake()
         return true
     }
@@ -435,7 +511,7 @@ priv fn handle_tui_slash(
         let card = tia_tui.TimelineItem {
             kind: "plugin",
             title: "Session Persistence",
-            body: "path: $session_path\nbranch: ${dag.active_branch}\nnodes: ${dag.nodes.len()}\nplugins: ${ctx.plugin_count} · skills: ${ctx.skill_count}",
+            body: "path: $session_path\nbranch: ${dag.active_branch}\nnodes: ${dag.nodes.len()}\nplugins: ${ctx.plugin_count} · skills: ${ctx.skill_count} · checkpoints: ${checkpoints.len()}",
             badge: "JSONL",
             is_error: false,
             diff_lines: Vec.new<str>(),
@@ -630,6 +706,7 @@ priv fn run_tui_streaming(
             }
             let turn_num: u64 = work_dag.nodes.len()
             let wave_counter: u64 = 0u64
+            let checkpoints: CheckpointManager = CheckpointManager.new()
             loop {
                 let next_prompt: str = match try prompt_ch.recv() {
                     .Ok(p) => p,
@@ -640,7 +717,7 @@ priv fn run_tui_streaming(
                     plugin_count: plugin_count,
                     skill_count: skill_count,
                 }
-                if handle_tui_slash(mut work_dag, reg, mut plugins, skills, slash_ctx, next_prompt, inbox, waker_sse) {
+                if handle_tui_slash(mut work_dag, reg, mut plugins, skills, mut checkpoints, slash_ctx, next_prompt, inbox, waker_sse) {
                     continue
                 }
                 turn_num += 1u64
@@ -733,6 +810,17 @@ priv fn run_tui_streaming(
                                     let wave_calls: Vec<tia_core.ToolCall> = Vec.with_capacity<tia_core.ToolCall>(wave.len())
                                     for idx in wave {
                                         wave_calls.push(resolved[idx].clone())
+                                    }
+                                    if capture_for_wave(mut checkpoints, wave_counter, wave_calls.view_of()) is .Some(cp) {
+                                        let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+                                            active_branch: work_dag.active_branch.clone(),
+                                            branches: dag_branch_list(work_dag),
+                                            items: [],
+                                            replace_items: false,
+                                            toast: "Checkpoint #${cp.id} captured (${cp.files.len()} file · git:${cp.git_head}) · Ctrl+Z undo",
+                                            session_path: spath_copy.clone(),
+                                        })
+                                        let _ = waker_sse.wake()
                                     }
                                     let outcome: ParallelWaveOutcome = execute_wave_parallel(
                                         wave_counter,
@@ -906,6 +994,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let demo: bool = false
         let tui: bool = false
         let rpc: bool = false
+        let mcp_stdio: bool = false
         let mock: bool = false
         let mode: str = ""
         let prompt: str = ""
@@ -930,6 +1019,8 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 tui = true
             } else if a == "--rpc" {
                 rpc = true
+            } else if a == "--mcp-stdio" {
+                mcp_stdio = true
             } else if a == "--mock" {
                 mock = true
             } else if a == "--print" {
@@ -1003,6 +1094,9 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             std.sys.Stdio.write_out(demo_snapshot())?
             std.sys.Stdio.write_out("\n")?
             return 0u8
+        }
+        if mcp_stdio {
+            return run_mcp_stdio(plugin_path)
         }
         if mode == "stream" {
             let opts: LaunchOpts = LaunchOpts {

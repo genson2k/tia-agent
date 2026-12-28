@@ -1139,6 +1139,9 @@ pub fn on_key(mut s: TuiState, ev: terminal.Event) -> tui.Action {
     if tui.matches_chord(tui.chord('t', terminal.MOD_CTRL), ev) {
         return update(mut s, TuiMsg.TriggerDemoStep)
     }
+    if tui.matches_chord(tui.chord('z', terminal.MOD_CTRL), ev) {
+        return update(mut s, TuiMsg.SubmitPrompt { text: "/undo" })
+    }
     if tui.matches_chord(tui.chord('c', terminal.MOD_CTRL), ev) {
         return tui.Action.Quit
     }
@@ -1228,6 +1231,9 @@ pub fn on_key(mut s: TuiState, ev: terminal.Event) -> tui.Action {
         if tui.matches_chord(tui.chord('i', 0), ev) {
             s.input_focused = true
             return tui.Action.Redraw
+        }
+        if tui.matches_chord(tui.chord('u', 0), ev) {
+            return update(mut s, TuiMsg.SubmitPrompt { text: "/undo" })
         }
         if tui.matches_chord(tui.chord('/', 0), ev) {
             s.input_focused = true

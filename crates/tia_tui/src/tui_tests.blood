@@ -455,3 +455,31 @@ test "multi-lane parallel wave progress panel and dynamic plugin slash commands 
     assert app.contains("4ms")
     assert app.contains("/audit")
 }
+
+test "Ctrl+Z and browse-mode u trigger /undo and slash popup matches /undo and /checkpoints" {
+    let state: TuiState = TuiState.live("deepseek-v4p1-flash", "")
+    assert state.input_focused
+
+    // Global Ctrl+Z queues /undo even while composer is focused
+    let _ = on_key(mut state, terminal.Event.Key { code: 'z', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS })
+    assert state.pending_submits.len() == 1u64
+    assert state.pending_submits[0] == "/undo"
+
+    // Slash autocomplete matches /undo and /checkpoints
+    state.input.set_text("/un")
+    let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(110u16, 28u16)
+    app.draw { mut v => draw(mut state, mut v) }
+    assert app.contains("/undo")
+
+    state.input.set_text("/ch")
+    let app2: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(110u16, 28u16)
+    app2.draw { mut v => draw(mut state, mut v) }
+    assert app2.contains("/checkpoints")
+
+    // Esc -> browse mode, then 1-key `u` queues /undo
+    let _ = on_key(mut state, terminal.Event.Key { code: terminal.KEY_ESCAPE, mods: 0u8, kind: terminal.KEY_PRESS })
+    assert !state.input_focused
+    let _ = on_key(mut state, terminal.Event.Key { code: 'u', mods: 0u8, kind: terminal.KEY_PRESS })
+    assert state.pending_submits.len() == 2u64
+    assert state.pending_submits[1] == "/undo"
+}

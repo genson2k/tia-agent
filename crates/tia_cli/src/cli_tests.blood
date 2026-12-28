@@ -376,3 +376,167 @@ test "execute_wave_parallel runs conflict-free builtins via std.tasks alongside 
         }
     }
 }
+
+test "CheckpointManager captures pre-wave write/edit snapshots and undo_last restores and removes files" {
+    provide { std.sys.Host } {
+        provide { std.sys.MemFs } {
+            std.sys.write_text("existing.txt", "original content\n")?
+
+            let mgr: CheckpointManager = CheckpointManager.new()
+            let calls: Vec<tia_core.ToolCall> = [
+                tia_core.ToolCall {
+                    id: "w1",
+                    name: "edit",
+                    arguments_json: "{\"path\":\"existing.txt\",\"old_text\":\"original\",\"new_text\":\"patched\"}",
+                    access: .WritePath { path: "existing.txt" },
+                },
+                tia_core.ToolCall {
+                    id: "w2",
+                    name: "write",
+                    arguments_json: "{\"path\":\"created.txt\",\"content\":\"brand new\"}",
+                    access: .WritePath { path: "created.txt" },
+                },
+                tia_core.ToolCall {
+                    id: "r1",
+                    name: "read",
+                    arguments_json: "{\"path\":\"existing.txt\"}",
+                    access: .ReadPath { path: "existing.txt" },
+                },
+            ]
+            let cp_opt: Option<WaveCheckpoint> = capture_for_wave(mut mgr, 0u64, calls.view_of())
+            assert cp_opt is .Some(_)
+            assert mgr.len() == 1u64
+
+            // Simulate the mutating wave
+            std.sys.write_text("existing.txt", "patched content\n")?
+            std.sys.write_text("created.txt", "brand new")?
+            assert std.sys.Fs.read_text("existing.txt")? == "patched content\n"
+            assert std.sys.Fs.exists("created.txt")?
+
+            // Roll back the wave checkpoint
+            let rep_opt: Option<UndoReport> = undo_last(mut mgr)
+            assert rep_opt is .Some(_)
+            let .Some(rep) = rep_opt else { assert false; return }
+            assert rep.restored_paths.len() == 1u64
+            assert rep.removed_paths.len() == 1u64
+            assert rep.failed_paths.is_empty()
+            assert std.sys.Fs.read_text("existing.txt")? == "original content\n"
+            assert !(std.sys.Fs.exists("created.txt")?)
+            assert mgr.len() == 0u64
+        }
+    }
+}
+
+priv fn feed_mcp_line(
+    mut session: mcp.Session,
+    mut st: McpServerState,
+    line: str,
+) -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
+    let raw_bytes: Vec<u8> = std.bytes.of_str(line)
+    if session.feed(raw_bytes.view_of()) is .Some(ev) {
+        if ev is .CallTool { call } {
+            let res: mcp.Tool.Result = dispatch_mcp_tool(mut st, call.name, call.arguments_raw)
+            let _ = session.reply_tool(call.id, move res)
+        }
+    }
+    let outbound: Vec<mcp.Outbound> = session.take_outbound()
+    let frames: Vec<str> = Vec.with_capacity<str>(outbound.len())
+    for ob in outbound {
+        let copy_bytes: std.bytes.Bytes = ob.bytes.clone()
+        frames.push(copy_bytes.into_str_lossy())
+    }
+    frames
+}
+
+test "native MCP server handles initialize, tools/list, write+edit+checkpoint_undo, Lua word_stats, and hook veto" {
+    provide { std.sys.Host } {
+        provide { std.sys.MemFs } {
+            let reg: tia_tools.ToolRegistry = tia_tools.ToolRegistry.new()
+            let plugins: tia_dynamic.PluginHost = tia_dynamic.PluginHost.new(100000u64)?
+            let st = McpServerState {
+                reg: move reg,
+                plugins: move plugins,
+                checkpoints: CheckpointManager.new(),
+                wave_counter: 0u64,
+                calls_handled: 0u64,
+            }
+            defer st.plugins.close()
+            st.plugins.load_plugin("audit", EXAMPLE_AUDIT_LUA)?
+            let session: mcp.Session = create_mcp_session(st.reg, st.plugins)?
+
+            // 1. Handshake initialize (2025-11-25)
+            let f_init = feed_mcp_line(
+                mut session,
+                mut st,
+                r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test-client","version":"1.0"}}}"#,
+            )
+            assert f_init.len() == 1u64
+            assert f_init[0].contains("tia-agent")
+
+            let _ = feed_mcp_line(
+                mut session,
+                mut st,
+                r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            )
+
+            // 2. tools/list exposes built-ins + Lua word_stats + checkpoint tools
+            let f_list = feed_mcp_line(
+                mut session,
+                mut st,
+                r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#,
+            )
+            assert f_list.len() == 1u64
+            assert f_list[0].contains("\"read\"")
+            assert f_list[0].contains("\"edit\"")
+            assert f_list[0].contains("\"word_stats\"")
+            assert f_list[0].contains("\"checkpoint_undo\"")
+
+            // 3. tools/call write -> auto-captures checkpoint #1
+            let f_write = feed_mcp_line(
+                mut session,
+                mut st,
+                r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"write","arguments":{"path":"mcp_demo.txt","content":"hello mcp\n"}}}"#,
+            )
+            assert f_write.len() == 1u64
+            assert std.sys.Fs.read_text("mcp_demo.txt")? == "hello mcp\n"
+            assert st.checkpoints.len() == 1u64
+
+            // 4. tools/call edit -> auto-captures checkpoint #2
+            let f_edit = feed_mcp_line(
+                mut session,
+                mut st,
+                r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"edit","arguments":{"path":"mcp_demo.txt","old_text":"hello","new_text":"hola"}}}"#,
+            )
+            assert f_edit.len() == 1u64
+            assert std.sys.Fs.read_text("mcp_demo.txt")? == "hola mcp\n"
+            assert st.checkpoints.len() == 2u64
+
+            // 5. tools/call checkpoint_undo -> rolls back edit to "hello mcp\n"
+            let f_undo = feed_mcp_line(
+                mut session,
+                mut st,
+                r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"checkpoint_undo","arguments":{}}}"#,
+            )
+            assert f_undo.len() == 1u64
+            assert f_undo[0].contains("Rolled back Checkpoint #2")
+            assert std.sys.Fs.read_text("mcp_demo.txt")? == "hello mcp\n"
+
+            // 6. tools/call Lua plugin word_stats + Lua before_tool veto on rm -rf /
+            let f_lua = feed_mcp_line(
+                mut session,
+                mut st,
+                r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"word_stats","arguments":{"text":"one two three"}}}"#,
+            )
+            assert f_lua.len() == 1u64
+            assert f_lua[0].contains("words=")
+
+            let f_veto = feed_mcp_line(
+                mut session,
+                mut st,
+                r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"bash","arguments":{"command":"rm -rf /"}}}"#,
+            )
+            assert f_veto.len() == 1u64
+            assert f_veto[0].contains("denied by Lua hook")
+        }
+    }
+}

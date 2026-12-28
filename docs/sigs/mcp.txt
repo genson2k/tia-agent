@@ -1,0 +1,234 @@
+.blood/pkgs/e03e3957d1f64f6bdb9a604d6ff3e2c64c0600315cf6bbc9fb572abe7d4d090a/runner.blood:
+  pub struct Config
+  pub const DEFAULT_READ_CHUNK_BYTES: u64
+  impl Eq for mcp.stdio.Config
+  impl Eq for mcp.stdio.Error
+  impl Eq for mcp.stdio.PendingState
+  impl Eq for mcp.stdio.StopReason
+  pub struct Error
+  impl Eq for mcp.stdio.Error.Kind
+  pub enum Error.Kind
+  impl Show for mcp.stdio.Error.Kind
+  pub struct Runner
+  pub fn Runner.flush( mut r: Runner, mut session: mcp.Session, ) -> bool needs { std.sys.Stdio } fails { Error }
+  pub fn Runner.new(config: Config = Config {}) -> Runner
+  pub fn Runner.next( mut r: Runner, mut session: mcp.Session, ) -> Option<mcp.Event> needs { std.sys.Stdio } fails { Error }
+  pub fn Runner.stop_reason(r: Runner) -> StopReason
+  impl Show for mcp.stdio.Config
+  impl Show for mcp.stdio.Error
+  impl Show for mcp.stdio.StopReason
+  pub enum StopReason
+.blood/pkgs/fc0184269932510c3bcc1390b220882013fa44b8be52c8e8be857caf3225aa56/catalog.blood:
+  pub struct Catalog
+  pub struct Catalog.Spec
+  pub fn Catalog.new(move spec: Catalog.Spec = Catalog.Spec {}) -> Catalog fails { Error }
+  pub fn Catalog.tools(c: Catalog) -> [Tool] from { c }
+  pub enum ChangePolicy
+  impl Eq for mcp.ChangePolicy
+  impl Eq for mcp.LoggingPolicy
+  pub enum LoggingPolicy
+  impl Eq for mcp.Prompt.Source
+  impl Show for mcp.Prompt.Source
+  pub enum Prompt.Source
+  impl Eq for mcp.Resource.Source
+  impl Show for mcp.Resource.Source
+  pub enum Resource.Source
+  impl Show for mcp.ChangePolicy
+  impl Show for mcp.LoggingPolicy
+.blood/pkgs/fc0184269932510c3bcc1390b220882013fa44b8be52c8e8be857caf3225aa56/error.blood:
+  pub const DEFAULT_MAX_IN_FLIGHT: u64
+  pub const DEFAULT_MAX_MESSAGE_BYTES: u64
+  pub const ERROR_RESOURCE_NOT_FOUND: i32
+  pub const ERROR_UNSUPPORTED_PROTOCOL_VERSION: i32
+  impl Eq for mcp.Error
+  pub struct Error
+  impl Eq for mcp.Error.Kind
+  pub enum Error.Kind
+  impl Show for mcp.Error.Kind
+  impl Show for mcp.Error
+  pub fn resource_not_found(uri: str) -> jsonrpc.RpcError
+  pub fn unsupported_protocol_version(requested: str) -> jsonrpc.RpcError
+.blood/pkgs/fc0184269932510c3bcc1390b220882013fa44b8be52c8e8be857caf3225aa56/frame.blood:
+  pub struct LineFramer
+  pub enum LineFramer.End
+  impl Eq for mcp.LineFramer.End
+  impl Eq for mcp.LineFramer.Phase
+  impl Eq for mcp.LineFramer.Step
+  impl Show for mcp.LineFramer.End
+  impl Show for mcp.LineFramer.Phase
+  impl Show for mcp.LineFramer.Step
+  pub enum LineFramer.Step
+  pub fn LineFramer.feed( mut f: LineFramer, chunk: [u8], mut out: std.bytes.Bytes, ) -> LineFramer.Step
+  pub fn LineFramer.finish_into(mut f: LineFramer, mut out: std.bytes.Bytes) -> LineFramer.End
+  pub fn LineFramer.max_line_bytes(f: LineFramer) -> u64
+  pub fn LineFramer.new(max_line_bytes: u64) -> LineFramer fails { Error }
+.blood/pkgs/fc0184269932510c3bcc1390b220882013fa44b8be52c8e8be857caf3225aa56/schema.blood:
+  impl Eq for mcp.JsonObject
+  impl Eq for mcp.Schema
+  pub struct JsonObject
+  pub fn JsonObject.as_bytes(o: JsonObject) -> [u8] from { o }
+  pub fn JsonObject.as_str(o: JsonObject) -> view str from { o }
+  pub fn JsonObject.from_typed<T: std.Json>(value: T) -> JsonObject fails { Error }
+  pub fn JsonObject.from_value(value: std.json.Value) -> JsonObject fails { Error }
+  pub fn JsonObject.parse(raw: str) -> JsonObject fails { Error }
+  pub struct Schema
+  pub fn Schema.as_bytes(s: Schema) -> [u8] from { s }
+  pub fn Schema.as_str(s: Schema) -> view str from { s }
+  pub fn Schema.empty_object() -> Schema
+  pub fn Schema.from_value(value: std.json.Value) -> Schema fails { Error }
+  pub fn Schema.parse(raw: str) -> Schema fails { Error }
+  impl Show for mcp.JsonObject
+  impl Show for mcp.Schema
+.blood/pkgs/fc0184269932510c3bcc1390b220882013fa44b8be52c8e8be857caf3225aa56/session.blood:
+  pub struct CallId
+  impl Eq for mcp.CallId
+  impl Eq for mcp.CancelledCall
+  impl Eq for mcp.Capabilities
+  impl Eq for mcp.ListKind
+  impl Eq for mcp.Phase
+  impl Eq for mcp.ReplyStatus
+  impl Eq for mcp.ResultCaching
+  pub enum Event
+  impl Hash for mcp.CallId
+  pub enum ListKind
+  pub struct ListRequest
+  pub struct Outbound
+  impl Eq for mcp.Outbound.Kind
+  pub enum Outbound.Kind
+  impl Show for mcp.Outbound.Kind
+  impl Eq for mcp.PendingCall.Kind
+  impl Show for mcp.PendingCall.Kind
+  pub enum Phase
+  pub struct Prompt.Get
+  pub enum ReplyStatus
+  pub struct Resource.Read
+  pub struct Session
+  pub struct Session.Config
+  pub fn Session.Config.new(move name: str, move version: str) -> Session.Config
+  pub fn Session.feed(mut s: Session, message: [u8]) -> Option<Event>
+  pub fn Session.has_outbound(s: Session) -> bool
+  pub fn Session.in_flight_len(s: Session) -> u64
+  pub fn Session.log<T: std.Json>( mut s: Session, level: LogLevel, logger: Option<str>, data: T, ) -> bool
+  pub fn Session.log_call<T: std.Json>( mut s: Session, call: CallId, level: LogLevel, logger: Option<str>, data: T, ) -> bool
+  pub fn Session.log_level(s: Session) -> Option<LogLevel>
+  pub fn Session.max_message_bytes(s: Session) -> u64
+  pub fn Session.new(move config: Session.Config, move catalog: Catalog) -> Session fails { Error }
+  pub fn Session.notify_list_changed(mut s: Session, kind: ListKind) -> bool
+  pub fn Session.notify_progress(mut s: Session, call: CallId, progress: Progress) -> bool
+  pub fn Session.phase(s: Session) -> view Phase from { s }
+  pub fn Session.reject_oversized(mut s: Session)
+  pub fn Session.reply_error( mut s: Session, id: CallId, move error: jsonrpc.RpcError, ) -> ReplyStatus
+  pub fn Session.reply_prompt(mut s: Session, id: CallId, move result: Prompt.Result) -> ReplyStatus
+  pub fn Session.reply_prompts(mut s: Session, id: CallId, move page: Page<Prompt>) -> ReplyStatus
+  pub fn Session.reply_resource_contents( mut s: Session, id: CallId, move contents: Vec<Resource.Contents>, ) -> ReplyStatus
+  pub fn Session.reply_resources( mut s: Session, id: CallId, move page: Page<Resource>, ) -> ReplyStatus
+  pub fn Session.reply_tool(mut s: Session, id: CallId, move result: Tool.Result) -> ReplyStatus
+  pub fn Session.set_catalog(mut s: Session, move catalog: Catalog)
+  pub fn Session.take_outbound(mut s: Session) -> Vec<Outbound>
+  impl Show for mcp.CallId
+  impl Show for mcp.CancelledCall
+  impl Show for mcp.Capabilities
+  impl Show for mcp.ListKind
+  impl Show for mcp.Phase
+  impl Show for mcp.ReplyStatus
+  impl Show for mcp.ResultCaching
+  pub struct Tool.Call
+  pub fn Tool.Call.decode<T: std.Json>(call: Tool.Call) -> T fails { std.json.Bad }
+.blood/pkgs/fc0184269932510c3bcc1390b220882013fa44b8be52c8e8be857caf3225aa56/types.blood:
+  pub struct CachePolicy
+  impl Eq for mcp.CachePolicy.Scope
+  pub enum CachePolicy.Scope
+  pub fn CachePolicy.Scope.to_str(scope: CachePolicy.Scope) -> str
+  impl Show for mcp.CachePolicy.Scope
+  pub enum Content
+  impl Eq for mcp.CachePolicy
+  impl Eq for mcp.Content
+  impl Eq for mcp.LogLevel
+  impl<T> Eq for mcp.Page<T>
+  impl Eq for mcp.Progress
+  impl Eq for mcp.Prompt
+  impl Eq for mcp.RequestMetadata
+  impl Eq for mcp.Resource
+  impl Eq for mcp.Role
+  impl Eq for mcp.Tool
+  impl std.Json for mcp.Prompt
+  impl std.Json for mcp.Resource
+  pub enum LogLevel
+  pub fn LogLevel.parse(raw: str) -> Option<LogLevel>
+  pub fn LogLevel.to_str(level: LogLevel) -> str
+  impl Ord for mcp.LogLevel
+  pub struct Page<T>
+  pub struct Progress
+  impl Eq for mcp.Progress.Token
+  impl Hash for mcp.Progress.Token
+  impl Show for mcp.Progress.Token
+  pub enum Progress.Token
+  pub struct Prompt
+  pub struct Prompt.Argument
+  impl Eq for mcp.Prompt.Argument
+  impl Eq for mcp.Prompt.Message
+  impl Eq for mcp.Prompt.Result
+  impl std.Json for mcp.Prompt.Argument
+  pub struct Prompt.Message
+  pub struct Prompt.Result
+  impl Show for mcp.Prompt.Argument
+  impl Show for mcp.Prompt.Message
+  impl Show for mcp.Prompt.Result
+  pub struct RequestMetadata
+  pub struct Resource
+  pub enum Resource.Contents
+  impl Eq for mcp.Resource.Contents
+  impl Eq for mcp.Resource.Template
+  impl std.Json for mcp.Resource.Template
+  impl Show for mcp.Resource.Contents
+  impl Show for mcp.Resource.Template
+  pub struct Resource.Template
+  pub enum Role
+  pub fn Role.to_str(role: Role) -> str
+  impl Show for mcp.CachePolicy
+  impl Show for mcp.Content
+  impl Show for mcp.LogLevel
+  impl<T> Show for mcp.Page<T>
+  impl Show for mcp.Progress
+  impl Show for mcp.Prompt
+  impl Show for mcp.RequestMetadata
+  impl Show for mcp.Resource
+  impl Show for mcp.Role
+  impl Show for mcp.Tool
+  pub struct Tool
+  pub struct Tool.Annotations
+  impl Eq for mcp.Tool.Annotations
+  impl Eq for mcp.Tool.Result
+  impl Eq for mcp.Tool.Status
+  impl std.Json for mcp.Tool.Annotations
+  pub struct Tool.Result
+  pub fn Tool.Result.error(move message: str) -> Tool.Result
+  pub fn Tool.Result.is_error(r: Tool.Result) -> bool
+  pub fn Tool.Result.structured<T: std.Json>(value: T) -> Tool.Result fails { Error }
+  pub fn Tool.Result.text(move text: str) -> Tool.Result
+  impl Show for mcp.Tool.Annotations
+  impl Show for mcp.Tool.Result
+  impl Show for mcp.Tool.Status
+  pub enum Tool.Status
+  pub fn Tool.new(move name: str, move description: str, move input_schema: Schema) -> Tool
+  pub fn Tool.with_annotations(move t: Tool, move annotations: Tool.Annotations) -> Tool
+  pub fn Tool.with_output_schema(move t: Tool, move schema: Schema) -> Tool
+  pub fn Tool.with_title(move t: Tool, move title: str) -> Tool
+.blood/pkgs/fc0184269932510c3bcc1390b220882013fa44b8be52c8e8be857caf3225aa56/version.blood:
+  impl Eq for mcp.Implementation
+  impl Eq for mcp.Version
+  impl Hash for mcp.Version
+  pub struct Implementation
+  impl std.Json for mcp.Implementation
+  impl Ord for mcp.Version
+  impl Show for mcp.Implementation
+  impl Show for mcp.Version
+  pub enum Version
+  impl Eq for mcp.Version.Era
+  pub enum Version.Era
+  impl Show for mcp.Version.Era
+  pub fn Version.era(v: Version) -> Version.Era
+  pub fn Version.latest() -> Version
+  pub fn Version.latest_handshake() -> Version
+  pub fn Version.parse(raw: str) -> Option<Version>
+  pub fn Version.to_str(v: Version) -> str

@@ -1,0 +1,230 @@
+namespace tia_cli
+
+// ============================================================================
+// Native MCP Stdio Server (pkg/mcp + pkg/mcp/stdio)
+// Exposes TIA built-ins, sandboxed Lua plugin tools, and wave checkpoint undo
+// ============================================================================
+
+/// Stateful backend owned by a running TIA MCP server session.
+pub struct McpServerState {
+    pub reg: tia_tools.ToolRegistry,
+    pub plugins: tia_dynamic.PluginHost,
+    pub checkpoints: CheckpointManager,
+    pub wave_counter: u64,
+    pub calls_handled: u64,
+}
+
+priv fn mcp_has_hook(plugins: tia_dynamic.PluginHost, event: str) -> bool {
+    for h in plugins.registered_hooks() {
+        if h == event {
+            return true
+        }
+    }
+    false
+}
+
+priv fn mcp_has_tool(plugins: tia_dynamic.PluginHost, name: str) -> bool {
+    for t in plugins.registered_tools() {
+        if t.name == name {
+            return true
+        }
+    }
+    false
+}
+
+/// Build an immutable `mcp.Catalog` from TIA's built-in tools, loaded Lua plugin tools,
+/// and wave checkpoint inspection/rollback tools.
+pub fn build_mcp_catalog(
+    reg: tia_tools.ToolRegistry,
+    plugins: tia_dynamic.PluginHost,
+) -> mcp.Catalog fails { mcp.Error } {
+    let specs: Vec<tia_core.ToolSpec> = merged_tool_specs(reg, plugins)
+    let tools: Vec<mcp.Tool> = Vec.with_capacity<mcp.Tool>(specs.len() + 2u64)
+    let empty_obj_raw: str = r#"{"type":"object","properties":{}}"#
+    for spec in specs {
+        let schema: mcp.Schema = match try mcp.Schema.parse(spec.parameters_schema_json) {
+            .Ok(s) => s,
+            .Err(_) => mcp.Schema.parse(empty_obj_raw)?,
+        }
+        tools.push(mcp.Tool.new(spec.name.clone(), spec.description.clone(), move schema))
+    }
+    let ckpt_list_schema: mcp.Schema = mcp.Schema.parse(empty_obj_raw)?
+    tools.push(mcp.Tool.new(
+        "checkpoint_list",
+        "List captured Git/file wave checkpoints available for rollback",
+        move ckpt_list_schema,
+    ))
+    let ckpt_undo_schema: mcp.Schema = mcp.Schema.parse(empty_obj_raw)?
+    tools.push(mcp.Tool.new(
+        "checkpoint_undo",
+        "Roll back the latest write/edit wave checkpoint, restoring or removing touched files",
+        move ckpt_undo_schema,
+    ))
+    let cat: mcp.Catalog = mcp.Catalog.new(mcp.Catalog.Spec { tools: move tools })?
+    cat
+}
+
+/// Construct a sans-I/O `mcp.Session` configured for TIA-Agent.
+pub fn create_mcp_session(
+    reg: tia_tools.ToolRegistry,
+    plugins: tia_dynamic.PluginHost,
+) -> mcp.Session fails { mcp.Error } {
+    let catalog: mcp.Catalog = build_mcp_catalog(reg, plugins)?
+    let cfg = mcp.Session.Config {
+        server: mcp.Implementation {
+            name: "tia-agent",
+            version: "0.1.0",
+            title: .Some("TIA-Agent Native MCP Server"),
+        },
+        instructions: .Some(
+            "TIA-Agent native MCP server exposing typed-effect fs/patch/shell tools, sandboxed Lua plugin tools, and automatic write/edit wave checkpoints with undo rollback.",
+        ),
+    }
+    let sess: mcp.Session = mcp.Session.new(move cfg, move catalog)?
+    sess
+}
+
+/// Dispatch one inbound MCP `tools/call` invocation with Lua `before_tool`/`after_tool` hooks
+/// and automatic pre-mutation wave checkpoint capture.
+pub fn dispatch_mcp_tool(
+    mut st: McpServerState,
+    tool_name: str,
+    arguments_raw: str,
+) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Process } {
+    st.calls_handled += 1u64
+    if tool_name == "checkpoint_list" {
+        let lines: Vec<str> = checkpoint_summary_lines(st.checkpoints)
+        if lines.is_empty() {
+            return mcp.Tool.Result.text("No checkpoints captured yet.")
+        }
+        return mcp.Tool.Result.text(std.text.join(lines, "\n"))
+    }
+    if tool_name == "checkpoint_undo" {
+        return match undo_last(mut st.checkpoints) {
+            .Some(rep) => {
+                let msg: str = format_undo_report(rep)
+                if !rep.failed_paths.is_empty() {
+                    mcp.Tool.Result.error(msg)
+                } else {
+                    mcp.Tool.Result.text(msg)
+                }
+            },
+            .None => mcp.Tool.Result.error("No checkpoint available to undo."),
+        }
+    }
+
+    if mcp_has_hook(st.plugins, "before_tool") {
+        let payload: str = "$tool_name $arguments_raw"
+        let verdict: tia_dynamic.HookVerdict = match try st.plugins.run_hook("before_tool", payload) {
+            .Ok(v) => v,
+            .Err(_) => tia_dynamic.HookVerdict.Allow,
+        }
+        if verdict is .Deny { reason } {
+            return mcp.Tool.Result.error("denied by Lua hook: $reason")
+        }
+    }
+
+    let access: tia_core.ResourceAccess = tia_tools.infer_access(tool_name, arguments_raw)
+    let tcall = tia_core.ToolCall {
+        id: "mcp_${st.calls_handled}",
+        name: tool_name.clone(),
+        arguments_json: arguments_raw.clone(),
+        access: access,
+    }
+    if tool_name == "write" || tool_name == "edit" {
+        let _ = capture_for_wave(mut st.checkpoints, st.wave_counter, [tcall.clone()])
+        st.wave_counter += 1u64
+    }
+
+    let (output, is_err): (str, bool) = if mcp_has_tool(st.plugins, tool_name) {
+        match try st.plugins.call_tool(tool_name, arguments_raw) {
+            .Ok(out) => (out, false),
+            .Err(e) => ("plugin error: $e", true),
+        }
+    } else {
+        let res: tia_core.ToolResult = tia_tools.execute_builtin(st.reg, tcall)
+        (res.output, res.is_error)
+    }
+
+    if mcp_has_hook(st.plugins, "after_tool") {
+        match try st.plugins.run_hook("after_tool", output) {
+            .Ok(_) => (),
+            .Err(_) => (),
+        }
+    }
+
+    if is_err {
+        mcp.Tool.Result.error(output)
+    } else {
+        mcp.Tool.Result.text(output)
+    }
+}
+
+/// Run TIA-Agent as a native newline-delimited JSON-RPC MCP server on stdin/stdout.
+pub fn run_mcp_stdio(
+    plugin_path: str,
+) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } {
+    let reg: tia_tools.ToolRegistry = tia_tools.ToolRegistry.new()
+    let plugins_res: Result<tia_dynamic.PluginHost, tia_dynamic.PluginError> =
+        try tia_dynamic.PluginHost.new(200000u64)
+    let plugins: tia_dynamic.PluginHost = match plugins_res {
+        .Ok(p) => p,
+        .Err(_) => return 1u8,
+    }
+    if !plugin_path.is_empty() {
+        let src_opt: Option<str> = try {
+            .Some(std.sys.Fs.read_text(plugin_path)?)
+        } catch {
+            std.sys.IoError { .. } => .None,
+            std.Malformed { .. } => .None,
+        }
+        if src_opt is .Some(src) && !src.is_empty() {
+            match try plugins.load_plugin("mcp-plugin", src) {
+                .Ok(_) => (),
+                .Err(_) => (),
+            }
+        }
+    }
+    let session_res: Result<mcp.Session, mcp.Error> = try create_mcp_session(reg, plugins)
+    let session: mcp.Session = match session_res {
+        .Ok(s) => s,
+        .Err(_) => {
+            plugins.close()
+            return 1u8
+        },
+    }
+    let st = McpServerState {
+        reg: move reg,
+        plugins: move plugins,
+        checkpoints: CheckpointManager.new(),
+        wave_counter: 0u64,
+        calls_handled: 0u64,
+    }
+    defer st.plugins.close()
+
+    let runner: mcp.stdio.Runner = mcp.stdio.Runner.new()
+    loop {
+        let next_res: Result<Option<mcp.Event>, mcp.stdio.Error> =
+            try runner.next(mut session)
+        match next_res {
+            .Ok(.Some(ev)) => {
+                if ev is .CallTool { call } {
+                    let res: mcp.Tool.Result = dispatch_mcp_tool(mut st, call.name, call.arguments_raw)
+                    let _ = session.reply_tool(call.id, move res)
+                }
+                match try runner.flush(mut session) {
+                    .Ok(true) => (),
+                    .Ok(false) => break,
+                    .Err(_) => return 1u8,
+                }
+            },
+            .Ok(.None) => break,
+            .Err(_) => return 1u8,
+        }
+    }
+    match try runner.flush(mut session) {
+        .Ok(_) => (),
+        .Err(_) => (),
+    }
+    0u8
+}

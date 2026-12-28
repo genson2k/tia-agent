@@ -42,7 +42,19 @@ pub struct SlashSuggestion {
 }
 
 pub fn builtin_slash_suggestions() -> Vec<SlashSuggestion> {
-    let out: Vec<SlashSuggestion> = Vec.with_capacity<SlashSuggestion>(8u64)
+    let out: Vec<SlashSuggestion> = Vec.with_capacity<SlashSuggestion>(10u64)
+    out.push(SlashSuggestion {
+        name: "/undo",
+        usage: "/undo",
+        description: "Rollback last edit/write wave checkpoint (Ctrl+Z / u)",
+        needs_arg: false,
+    })
+    out.push(SlashSuggestion {
+        name: "/checkpoints",
+        usage: "/checkpoints",
+        description: "List captured Git/file wave checkpoints",
+        needs_arg: false,
+    })
     out.push(SlashSuggestion {
         name: "/branch",
         usage: "/branch <name>",

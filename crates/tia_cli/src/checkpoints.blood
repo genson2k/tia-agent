@@ -1,0 +1,222 @@
+namespace tia_cli
+
+// ============================================================================
+// Git & File Wave Checkpoint Manager (Pre-wave Snapshot + 1-Key Undo/Rollback)
+// ============================================================================
+
+/// Snapshot of one file's pre-wave state on disk.
+@derive(Eq, Show)
+pub struct FileSnapshot {
+    pub path: str,
+    pub existed: bool,
+    pub original_content: str,
+}
+
+/// Captured checkpoint prior to executing a mutating (`write`/`edit`) tool wave.
+@derive(Eq, Show)
+pub struct WaveCheckpoint {
+    pub id: u64,
+    pub wave_index: u64,
+    pub git_head: str,
+    pub files: Vec<FileSnapshot>,
+}
+
+/// Result returned when rolling back the latest captured checkpoint.
+@derive(Eq, Show)
+pub struct UndoReport {
+    pub checkpoint_id: u64,
+    pub wave_index: u64,
+    pub git_head: str,
+    pub restored_paths: Vec<str>,
+    pub removed_paths: Vec<str>,
+    pub failed_paths: Vec<str>,
+}
+
+/// LIFO stack of pre-wave file/Git checkpoints enabling deterministic 1-key rollback.
+pub struct CheckpointManager {
+    pub stack: Vec<WaveCheckpoint>,
+    pub next_id: u64,
+}
+
+pub fn CheckpointManager.new() -> CheckpointManager {
+    CheckpointManager {
+        stack: Vec.new<WaveCheckpoint>(),
+        next_id: 1u64,
+    }
+}
+
+pub fn CheckpointManager.len(mgr: CheckpointManager) -> u64 {
+    mgr.stack.len()
+}
+
+priv fn contains_str(list: [str], target: str) -> bool {
+    for item in list {
+        if item == target {
+            return true
+        }
+    }
+    false
+}
+
+/// Extract deduplicated target file paths from any `write` or `edit` calls in a wave.
+pub fn extract_mutating_paths(calls: [tia_core.ToolCall]) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    for call in calls {
+        if call.name == "write" || call.name == "edit" {
+            let raw: str = call.arguments_json.trim().clone()
+            let cur: std.json.Cursor = std.json.Cursor.new(raw)
+            if (try cur.opt_str("path")) is .Ok(.Some(p)) && !p.is_empty() {
+                if !contains_str(out.view_of(), p) {
+                    out.push(move p)
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Probe current short Git HEAD SHA if inside a repository, else `"no-git"`.
+pub fn current_git_head() -> str needs { std.sys.Process } {
+    let cmd: std.sys.Command = std.sys.command("git")
+    std.sys.arg(mut cmd, "rev-parse")
+    std.sys.arg(mut cmd, "--short")
+    std.sys.arg(mut cmd, "HEAD")
+    let out_opt: Option<std.sys.Output> = try {
+        .Some(std.sys.Process.run(cmd)?)
+    } catch {
+        std.sys.Nonzero { .. } => .None,
+        std.sys.IoError { .. } => .None,
+    }
+    match out_opt {
+        .Some(out) => {
+            let trimmed: str = out.stdout.trim().clone()
+            if trimmed.is_empty() { "no-git" } else { trimmed }
+        },
+        .None => "no-git",
+    }
+}
+
+/// Snapshot the pre-mutation state of `paths` and push a `WaveCheckpoint` onto `mgr`.
+pub fn capture_for_paths(
+    mut mgr: CheckpointManager,
+    wave_index: u64,
+    paths: [str],
+) -> Option<WaveCheckpoint> needs { std.sys.Fs, std.sys.Process } {
+    if paths.is_empty() {
+        return .None
+    }
+    let git_head: str = current_git_head()
+    let files: Vec<FileSnapshot> = Vec.with_capacity<FileSnapshot>(paths.len())
+    for p in paths {
+        let existed: bool = match try std.sys.Fs.exists(p) {
+            .Ok(b) => b,
+            .Err(_) => false,
+        }
+        if existed {
+            let text_res: Option<str> = try {
+                .Some(std.sys.Fs.read_text(p)?)
+            } catch {
+                std.sys.IoError { .. } => .None,
+                std.Malformed { .. } => .None,
+            }
+            match text_res {
+                .Some(content) => files.push(FileSnapshot {
+                    path: p.clone(),
+                    existed: true,
+                    original_content: move content,
+                }),
+                .None => files.push(FileSnapshot {
+                    path: p.clone(),
+                    existed: true,
+                    original_content: "",
+                }),
+            }
+        } else {
+            files.push(FileSnapshot {
+                path: p.clone(),
+                existed: false,
+                original_content: "",
+            })
+        }
+    }
+    let cp = WaveCheckpoint {
+        id: mgr.next_id,
+        wave_index: wave_index,
+        git_head: git_head,
+        files: move files,
+    }
+    mgr.next_id += 1u64
+    let ret: WaveCheckpoint = cp.clone()
+    mgr.stack.push(move cp)
+    .Some(move ret)
+}
+
+/// Capture a checkpoint automatically if `calls` contains any `write` or `edit` tool call.
+pub fn capture_for_wave(
+    mut mgr: CheckpointManager,
+    wave_index: u64,
+    calls: [tia_core.ToolCall],
+) -> Option<WaveCheckpoint> needs { std.sys.Fs, std.sys.Process } {
+    let paths: Vec<str> = extract_mutating_paths(calls)
+    capture_for_paths(mut mgr, wave_index, paths.view_of())
+}
+
+/// Pop and roll back the latest `WaveCheckpoint`, restoring overwritten files and removing newly created ones.
+pub fn undo_last(mut mgr: CheckpointManager) -> Option<UndoReport> needs { std.sys.Fs } {
+    let cp: WaveCheckpoint = match try mgr.stack.pop() {
+        .Ok(c) => c,
+        .Err(_) => return .None,
+    }
+    let restored: Vec<str> = Vec.new<str>()
+    let removed: Vec<str> = Vec.new<str>()
+    let failed: Vec<str> = Vec.new<str>()
+    for snap in cp.files {
+        if snap.existed {
+            match try std.sys.write_text(snap.path, snap.original_content) {
+                .Ok(_) => restored.push(snap.path.clone()),
+                .Err(e) => failed.push("${snap.path}: $e"),
+            }
+        } else {
+            match try std.sys.Fs.remove(snap.path) {
+                .Ok(_) => removed.push(snap.path.clone()),
+                .Err(e) => failed.push("${snap.path}: $e"),
+            }
+        }
+    }
+    .Some(UndoReport {
+        checkpoint_id: cp.id,
+        wave_index: cp.wave_index,
+        git_head: cp.git_head,
+        restored_paths: move restored,
+        removed_paths: move removed,
+        failed_paths: move failed,
+    })
+}
+
+/// Human-readable summary lines of all checkpoints currently on the rollback stack.
+pub fn checkpoint_summary_lines(mgr: CheckpointManager) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity<str>(mgr.len())
+    for cp in mgr.stack {
+        let fparts: Vec<str> = Vec.with_capacity<str>(cp.files.len())
+        for f in cp.files {
+            let tag: str = if f.existed { "mod" } else { "new" }
+            fparts.push("${f.path}($tag)")
+        }
+        let flist: str = std.text.join(fparts, ", ")
+        out.push("#${cp.id} wave=${cp.wave_index} git=${cp.git_head} [${flist}]")
+    }
+    out
+}
+
+/// Format an `UndoReport` as a concise single-line summary.
+pub fn format_undo_report(rep: UndoReport) -> str {
+    let r_n: u64 = rep.restored_paths.len()
+    let d_n: u64 = rep.removed_paths.len()
+    let f_n: u64 = rep.failed_paths.len()
+    let base: str = "Rolled back Checkpoint #${rep.checkpoint_id} (wave ${rep.wave_index} · git:${rep.git_head}) · restored $r_n, removed $d_n"
+    if f_n > 0u64 {
+        "$base · failed $f_n"
+    } else {
+        base
+    }
+}
