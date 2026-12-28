@@ -530,3 +530,31 @@ test "sub-agent swarm monitor panel renders live workers, updates progress, and 
     let _ = update(mut state, TuiMsg.SubmitPrompt { text: "/swarm-clear" })
     assert state.swarm_workers.is_empty()
 }
+
+test "@file fuzzy mention popup renders matches and Tab inserts selected @path cleanly" {
+    let state: TuiState = TuiState.live("deepseek-v4p1-flash", "")
+    let _ = update(mut state, TuiMsg.ProjectContextSync {
+        repo_files: [
+            "workspace.blood",
+            "crates/tia_cli/src/mcp_client.blood",
+            "crates/tia_cli/src/swarm.blood",
+            "README.md",
+        ],
+        mcp_server_count: 1u64,
+        mcp_tool_count: 9u64,
+        instruction_files: ["AGENTS.md"],
+    })
+    assert state.mcp_server_count == 1u64
+    assert state.mcp_tool_count == 9u64
+
+    // Type "explain @mcp" -> popup shows @crates/tia_cli/src/mcp_client.blood
+    state.input.set_text("explain @mcp")
+    let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(110u16, 28u16)
+    app.draw { mut v => draw(mut state, mut v) }
+    assert app.contains("@file attach")
+    assert app.contains("@crates/tia_cli/src/mcp_client.blood")
+
+    // Tab completes the selected @file mention with trailing space
+    let _ = on_key(mut state, terminal.Event.Key { code: terminal.KEY_TAB, mods: 0u8, kind: terminal.KEY_PRESS })
+    assert state.input.text() == "explain @crates/tia_cli/src/mcp_client.blood "
+}

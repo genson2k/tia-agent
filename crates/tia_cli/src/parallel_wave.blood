@@ -90,6 +90,7 @@ pub fn execute_wave_parallel(
     wave_index: u64,
     wave_calls: [tia_core.ToolCall],
     reg: tia_tools.ToolRegistry,
+    mcp_reg: McpClientRegistry,
     mut plugins: tia_dynamic.PluginHost,
     inbox: std.sync.Channel<tia_tui.TuiMsg>,
     waker: terminal.Waker,
@@ -186,29 +187,60 @@ pub fn execute_wave_parallel(
         }
     }
 
-    // TRUE CONCURRENT EXECUTION of all conflict-free built-in tools via std.tasks.for_n_bounded!
+    // TRUE CONCURRENT EXECUTION of all conflict-free built-in & external MCP tools via std.tasks.for_n_bounded!
     let par_n: u64 = par_calls.len()
     let par_results: Vec<tia_core.ToolResult> = if par_n > 0u64 {
         std.tasks.for_n_bounded<tia_core.ToolResult>(par_n, 8u64, |pi: u64| -> tia_core.ToolResult {
             let call: tia_core.ToolCall = par_calls[pi].clone()
             let t0: u64 = std.perf.now_ns()
-            let raw_res: tia_core.ToolResult = tia_tools.execute_builtin(reg, call)
-            let dt_ms: u64 = (std.perf.now_ns() - t0) / 1000000u64
-            let timed: tia_core.ToolResult = tia_core.ToolResult {
-                call_id: raw_res.call_id,
-                tool_name: raw_res.tool_name,
-                output: raw_res.output,
-                is_error: raw_res.is_error,
-                truncated: raw_res.truncated,
-                elapsed_ms: dt_ms,
+            let is_mcp: bool = mcp_has_binding(mcp_reg, call.name)
+            let timed: tia_core.ToolResult = if is_mcp {
+                let (mcp_out, mcp_err): (str, bool) = call_mcp_tool(mcp_reg, call.name, call.arguments_json)
+                let dt_ms: u64 = (std.perf.now_ns() - t0) / 1000000u64
+                tia_core.ToolResult {
+                    call_id: call.id.clone(),
+                    tool_name: call.name.clone(),
+                    output: mcp_out,
+                    is_error: mcp_err,
+                    truncated: false,
+                    elapsed_ms: dt_ms,
+                }
+            } else {
+                let raw_res: tia_core.ToolResult = tia_tools.execute_builtin(reg, call)
+                let dt_ms: u64 = (std.perf.now_ns() - t0) / 1000000u64
+                tia_core.ToolResult {
+                    call_id: raw_res.call_id,
+                    tool_name: raw_res.tool_name,
+                    output: raw_res.output,
+                    is_error: raw_res.is_error,
+                    truncated: raw_res.truncated,
+                    elapsed_ms: dt_ms,
+                }
             }
             let st: str = if timed.is_error { "ERR" } else { "DONE" }
             let _ = inbox.send(tia_tui.TuiMsg.WaveLaneUpdate {
                 call_id: timed.call_id.clone(),
                 status: st,
-                elapsed_ms: dt_ms,
+                elapsed_ms: timed.elapsed_ms,
             })
-            let _ = inbox.send(tool_card_from_result(call, timed))
+            if is_mcp {
+                let body: str = if timed.output.len() > 280u64 {
+                    let cut: u64 = timed.output.floor_char_boundary(280u64)
+                    "${timed.output[0..cut]}…"
+                } else {
+                    timed.output.clone()
+                }
+                let _ = inbox.send(tia_tui.TuiMsg.ToolCardAdd {
+                    kind: if timed.is_error { "error" } else { "plugin" },
+                    title: "${call.name} [mcp] · ${call.id}",
+                    body: body,
+                    badge: if timed.is_error { "ERR" } else { "MCP" },
+                    is_error: timed.is_error,
+                    diff_lines: Vec.new<str>(),
+                })
+            } else {
+                let _ = inbox.send(tool_card_from_result(call, timed))
+            }
             let _ = waker.wake()
             timed
         })

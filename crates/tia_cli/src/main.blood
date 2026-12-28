@@ -34,8 +34,9 @@ PROVIDER OPTIONS:
   --model <name>          Model name (default: gpt-4o-mini)
   --base-url <url>        Override provider base URL
   --protocol openai|anthropic
-  --plugin <file.lua>     Load a sandboxed Lua plugin at startup
-  --skill <file.md>       Load a dynamic SKILL.md document at startup
+  --plugin <file.lua>     Load a sandboxed Lua plugin at startup (plus .tia/plugins/*.lua)
+  --skill <file.md>       Load a dynamic SKILL.md document (plus .tia/skills/*/SKILL.md)
+  --mcp-server <n=cmd>    Connect external stdio MCP server (plus .tia/mcp.json; repeatable)
   --session <path.jsonl>  SessionDag JSONL file (default: .tia/sessions/latest.jsonl)
   --new-session           Start a fresh empty session instead of resuming existing JSONL
 
@@ -253,11 +254,13 @@ priv struct TuiSlashCtx {
     session_path: str,
     plugin_count: u64,
     skill_count: u64,
+    instruction_count: u64,
 }
 
 priv fn handle_tui_slash(
     mut dag: tia_core.SessionDag,
     reg: tia_tools.ToolRegistry,
+    mcp_reg: McpClientRegistry,
     mut plugins: tia_dynamic.PluginHost,
     skills: tia_dynamic.SkillRegistry,
     mut checkpoints: CheckpointManager,
@@ -483,10 +486,18 @@ priv fn handle_tui_slash(
     }
     if cmd == "tools" {
         let specs: Vec<tia_core.ToolSpec> = merged_tool_specs(reg, plugins)
+        append_mcp_tool_specs(mut specs, mcp_reg)
+        specs.push(swarm_delegate_tool_spec())
         let body_txt: str = ""
         for t in specs {
             if !body_txt.is_empty() { body_txt.push("\n") }
-            let tag: str = if t.is_dynamic { "[lua]" } else { "[builtin]" }
+            let tag: str = if mcp_has_binding(mcp_reg, t.name) {
+                "[mcp]"
+            } else if t.is_dynamic {
+                "[lua]"
+            } else {
+                "[builtin]"
+            }
             body_txt.push("${t.name} $tag — ${t.description}")
         }
         let card = tia_tui.TimelineItem {
@@ -502,7 +513,43 @@ priv fn handle_tui_slash(
             branches: dag_branch_list(dag),
             items: [card],
             replace_items: false,
-            toast: "${specs.len()} tools (${ctx.plugin_count} plugin)",
+            toast: "${specs.len()} tools (${ctx.plugin_count} plugin · ${mcp_reg.bindings.len()} MCP)",
+            session_path: session_path.clone(),
+        })
+        let _ = waker.wake()
+        return true
+    }
+    if cmd == "mcp" {
+        let body_txt: str = ""
+        if mcp_reg.servers.is_empty() {
+            body_txt = "No external MCP servers connected. Add .tia/mcp.json or pass --mcp-server name=cmd."
+        } else {
+            for s in mcp_reg.servers {
+                let cnt: u64 = 0u64
+                for b in mcp_reg.bindings {
+                    if b.server_name == s.name { cnt += 1u64 }
+                }
+                if !body_txt.is_empty() { body_txt.push("\n") }
+                body_txt.push("${s.name}: ${s.command} (${cnt} tools)")
+            }
+            for e in mcp_reg.errors {
+                body_txt.push("\n[error] $e")
+            }
+        }
+        let card = tia_tui.TimelineItem {
+            kind: "plugin",
+            title: "External MCP Servers (${mcp_reg.servers.len()} · ${mcp_reg.bindings.len()} tools)",
+            body: body_txt,
+            badge: "MCP",
+            is_error: !mcp_reg.errors.is_empty(),
+            diff_lines: Vec.new<str>(),
+        }
+        let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+            active_branch: dag.active_branch.clone(),
+            branches: dag_branch_list(dag),
+            items: [card],
+            replace_items: false,
+            toast: "${mcp_reg.servers.len()} MCP server(s) · ${mcp_reg.bindings.len()} external tool(s)",
             session_path: session_path.clone(),
         })
         let _ = waker.wake()
@@ -542,7 +589,7 @@ priv fn handle_tui_slash(
         let card = tia_tui.TimelineItem {
             kind: "plugin",
             title: "Session Persistence",
-            body: "path: $session_path\nbranch: ${dag.active_branch}\nnodes: ${dag.nodes.len()}\nplugins: ${ctx.plugin_count} · skills: ${ctx.skill_count} · checkpoints: ${checkpoints.len()}",
+            body: "path: $session_path\nbranch: ${dag.active_branch}\nnodes: ${dag.nodes.len()}\nplugins: ${ctx.plugin_count} · skills: ${ctx.skill_count} · docs: ${ctx.instruction_count} · mcp: ${mcp_reg.servers.len()} (${mcp_reg.bindings.len()} tools) · checkpoints: ${checkpoints.len()}",
             badge: "JSONL",
             is_error: false,
             diff_lines: Vec.new<str>(),
@@ -601,6 +648,7 @@ priv struct TuiRunOpts {
     fresh_session: bool,
     plugin_path: str,
     skill_path: str,
+    mcp_specs: Vec<str>,
 }
 
 priv fn run_tui_streaming(
@@ -612,6 +660,7 @@ priv fn run_tui_streaming(
     let fresh_session: bool = run_opts.fresh_session
     let plugin_path: str = run_opts.plugin_path
     let skill_path: str = run_opts.skill_path
+    let mcp_specs: Vec<str> = run_opts.mcp_specs
 
     let loaded_dag: Option<tia_core.SessionDag> = if fresh_session {
         .None
@@ -657,6 +706,7 @@ priv fn run_tui_streaming(
     let spath_copy: str = session_path.clone()
     let ppath_copy: str = plugin_path.clone()
     let skpath_copy: str = skill_path.clone()
+    let mcp_specs_copy: Vec<str> = mcp_specs.clone()
     let exit_code: u8 = 0u8
     scope {
         let tick_task = fork {
@@ -690,41 +740,55 @@ priv fn run_tui_streaming(
                 },
                 .Ok(plugins) => {
             defer plugins.close()
+            let disc: ProjectDiscovery = discover_project(".", ppath_copy, skpath_copy, mcp_specs_copy.view_of())
             let plugin_count: u64 = 0u64
-            if !ppath_copy.is_empty() {
+            for pf in disc.plugin_files {
                 let src_opt: Option<str> = try {
-                    .Some(std.sys.Fs.read_text(ppath_copy)?)
+                    .Some(std.sys.Fs.read_text(pf)?)
                 } catch {
                     std.sys.IoError { .. } => .None,
                     std.Malformed { .. } => .None,
                 }
                 if src_opt is .Some(src) && !src.is_empty() {
-                    match try plugins.load_plugin("cli-plugin", src) {
+                    match try plugins.load_plugin(pf, src) {
                         .Ok(_) => plugin_count += 1u64,
                         .Err(e) => {
-                            let _ = inbox.send(tia_tui.TuiMsg.StreamError { detail: "plugin load failed: $e" })
+                            let _ = inbox.send(tia_tui.TuiMsg.StreamError { detail: "plugin load failed ($pf): $e" })
                             let _ = waker_sse.wake()
                         },
                     }
                 }
             }
             let skills: tia_dynamic.SkillRegistry = tia_dynamic.SkillRegistry.new()
-            if !skpath_copy.is_empty() {
+            for sf in disc.skill_files {
                 let sk_opt: Option<str> = try {
-                    .Some(std.sys.Fs.read_text(skpath_copy)?)
+                    .Some(std.sys.Fs.read_text(sf)?)
                 } catch {
                     std.sys.IoError { .. } => .None,
                     std.Malformed { .. } => .None,
                 }
                 if sk_opt is .Some(md) && !md.is_empty() {
-                    skills.load(skpath_copy, md)
+                    skills.load(sf, md)
                 }
             }
             let skill_count: u64 = skills.len()
+            let mcp_reg: McpClientRegistry = discover_all_mcp_tools(disc.mcp_servers.view_of())
+            let instruction_count: u64 = disc.instruction_files.len()
+            let base_sys_prompt: str = if disc.instructions_text.is_empty() {
+                "You are TIA, a Cyber-Neon native coding agent built in Blood. Batch independent read/grep/find/MCP calls in one turn so TIA runs them in parallel waves, or call swarm_delegate to spawn parallel tia --rpc sub-agent workers."
+            } else {
+                "You are TIA, a Cyber-Neon native coding agent built in Blood. Batch independent read/grep/find/MCP calls in one turn so TIA runs them in parallel waves, or call swarm_delegate to spawn parallel tia --rpc sub-agent workers.\n\nProject Instructions:\n${disc.instructions_text}"
+            }
             let _ = inbox.send(tia_tui.TuiMsg.PluginMetaSync {
                 plugin_count: plugin_count,
                 skill_count: skill_count,
                 slash_extras: plugin_slash_suggestions(plugins),
+            })
+            let _ = inbox.send(tia_tui.TuiMsg.ProjectContextSync {
+                repo_files: disc.repo_files.clone(),
+                mcp_server_count: mcp_reg.servers.len(),
+                mcp_tool_count: mcp_reg.bindings.len(),
+                instruction_files: disc.instruction_files.clone(),
             })
             let _ = waker_sse.wake()
 
@@ -761,12 +825,25 @@ priv fn run_tui_streaming(
                     session_path: spath_copy.clone(),
                     plugin_count: plugin_count,
                     skill_count: skill_count,
+                    instruction_count: instruction_count,
                 }
-                if handle_tui_slash(mut work_dag, reg, mut plugins, skills, mut checkpoints, mut swarm_counter, swarm_cfg, slash_ctx, next_prompt, inbox, waker_sse) {
+                if handle_tui_slash(mut work_dag, reg, mcp_reg, mut plugins, skills, mut checkpoints, mut swarm_counter, swarm_cfg, slash_ctx, next_prompt, inbox, waker_sse) {
                     continue
                 }
                 turn_num += 1u64
-                let user_msg: tia_core.Message = tia_core.message_text(tia_core.Role.User, next_prompt, false)
+                let (expanded_prompt, attached_files): (str, Vec<str>) = expand_at_mentions(next_prompt)
+                if !attached_files.is_empty() {
+                    let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+                        active_branch: work_dag.active_branch.clone(),
+                        branches: dag_branch_list(work_dag),
+                        items: [],
+                        replace_items: false,
+                        toast: "Attached ${attached_files.len()} @file(s): ${std.text.join(attached_files, ", ")}",
+                        session_path: spath_copy.clone(),
+                    })
+                    let _ = waker_sse.wake()
+                }
+                let user_msg: tia_core.Message = tia_core.message_text(tia_core.Role.User, expanded_prompt, false)
                 let _ = tia_core.append(mut work_dag, move user_msg, turn_num)
                 let _ = save_dag_status(spath_copy, work_dag)
 
@@ -781,9 +858,10 @@ priv fn run_tui_streaming(
                     let lineage = tia_core.active_lineage(work_dag)
                     let (messages, _plan) = tia_core.plan_context(lineage.view_of(), budget)
                     let all_specs: Vec<tia_core.ToolSpec> = merged_tool_specs(reg, plugins)
+                    append_mcp_tool_specs(mut all_specs, mcp_reg)
                     all_specs.push(swarm_delegate_tool_spec())
                     let req: tia_llm.LlmRequest = tia_llm.LlmRequest {
-                        system_prompt: "You are TIA, a Cyber-Neon native coding agent built in Blood. Batch independent read/grep/find calls in one turn so TIA runs them in parallel waves, or call swarm_delegate to spawn parallel tia --rpc sub-agent workers.",
+                        system_prompt: base_sys_prompt.clone(),
                         messages: move messages,
                         tools: move all_specs,
                         stream: true,
@@ -884,6 +962,7 @@ priv fn run_tui_streaming(
                                             wave_counter,
                                             normal_calls.view_of(),
                                             reg,
+                                            mcp_reg,
                                             mut plugins,
                                             inbox,
                                             waker_sse,
@@ -1100,6 +1179,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let protocol: str = "openai"
         let plugin_path: str = ""
         let skill_path: str = ""
+        let mcp_specs: Vec<str> = Vec.new<str>()
         let session_path: str = default_session_path()
         let fresh_session: bool = false
 
@@ -1168,6 +1248,11 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                     i += 1u64
                     skill_path = args[i].clone()
                 }
+            } else if a == "--mcp-server" {
+                if i + 1u64 < args.len() {
+                    i += 1u64
+                    mcp_specs.push(args[i].clone())
+                }
             } else if a == "--session" {
                 if i + 1u64 < args.len() {
                     i += 1u64
@@ -1223,6 +1308,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 fresh_session: fresh_session,
                 plugin_path: plugin_path,
                 skill_path: skill_path,
+                mcp_specs: move mcp_specs,
             }
             return run_tui_streaming(provider, ropts)
         }

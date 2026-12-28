@@ -1,0 +1,407 @@
+namespace tia_cli
+
+// ============================================================================
+// External MCP Client (`.tia/mcp.json` + `--mcp-server`)
+// Connects to external stdio MCP servers and merges tools into parallel waves
+// ============================================================================
+
+/// Configuration for one external stdio MCP server.
+@derive(Eq, Show)
+pub struct McpServerConfig {
+    pub name: str,
+    pub command: str,
+    pub args: Vec<str>,
+    pub timeout_ms: u64,
+}
+
+/// One discovered external MCP tool bound to its originating server.
+@derive(Eq, Show)
+pub struct McpToolBinding {
+    pub qualified_name: str,
+    pub server_name: str,
+    pub remote_name: str,
+    pub spec: tia_core.ToolSpec,
+}
+
+/// Discovered external MCP servers and their callable tool bindings.
+pub struct McpClientRegistry {
+    pub servers: Vec<McpServerConfig>,
+    pub bindings: Vec<McpToolBinding>,
+    pub errors: Vec<str>,
+}
+
+pub fn McpClientRegistry.empty() -> McpClientRegistry {
+    McpClientRegistry {
+        servers: Vec.new<McpServerConfig>(),
+        bindings: Vec.new<McpToolBinding>(),
+        errors: Vec.new<str>(),
+    }
+}
+
+/// Parse standard `.tia/mcp.json` (`{"mcpServers": { "<name>": { "command": "...", "args": [...] } }}`).
+pub fn parse_mcp_json(raw: str) -> Vec<McpServerConfig> {
+    let out: Vec<McpServerConfig> = Vec.new<McpServerConfig>()
+    let parsed: Result<std.json.Value, std.json.Bad> = try std.json.Value.parse(raw.trim())
+    let val: std.json.Value = match parsed {
+        .Ok(v) => v,
+        .Err(_) => return out,
+    }
+    if val is .Object { keys, values } {
+        for ki in 0..keys.len() {
+            let root_k: str = keys[ki]
+            if (root_k == "mcpServers" || root_k == "servers") && values[ki] is .Object { keys: skeys, values: svals } {
+                for si in 0..skeys.len() {
+                    let sname: str = skeys[si].trim().clone()
+                    if sname.is_empty() {
+                        continue
+                    }
+                    if svals[si] is .Object { keys: fkeys, values: fvals } {
+                        let cmd_str: str = ""
+                        let args: Vec<str> = Vec.new<str>()
+                        let timeout_ms: u64 = 30000u64
+                        for fi in 0..fkeys.len() {
+                            if fkeys[fi] == "command" && fvals[fi] is .Str { value: c } {
+                                cmd_str = c.trim().clone()
+                            } else if fkeys[fi] == "args" && fvals[fi] is .List { items } {
+                                for ai in 0..items.len() {
+                                    if items[ai] is .Str { value: a } {
+                                        args.push(a.clone())
+                                    }
+                                }
+                            } else if fkeys[fi] == "timeoutMs" && fvals[fi] is .Number { value: n } {
+                                let t_opt: Option<u64> = try std.text.parse_u64(n.text)
+                                if t_opt is .Some(t) && t >= 1000u64 {
+                                    timeout_ms = t
+                                }
+                            }
+                        }
+                        if !cmd_str.is_empty() {
+                            out.push(McpServerConfig {
+                                name: sname,
+                                command: cmd_str,
+                                args: move args,
+                                timeout_ms: timeout_ms,
+                            })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Parse a CLI `--mcp-server <name>=<command> [args...]` specification.
+pub fn parse_mcp_cli_flag(spec: str) -> Option<McpServerConfig> {
+    let trimmed: str = spec.trim().clone()
+    let eq_idx: Option<u64> = try { .Some(trimmed.find("=")?) } catch { std.NotFound { .. } => .None }
+    let ei: u64 = match eq_idx {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let name: str = trimmed[0..ei].trim().clone()
+    let rhs: str = trimmed[ei + 1u64..trimmed.len()].trim().clone()
+    if name.is_empty() || rhs.is_empty() {
+        return .None
+    }
+    let raw_parts: Vec<str> = rhs.split(" ")
+    let tokens: Vec<str> = Vec.new<str>()
+    for p in raw_parts {
+        let t: str = p.trim().clone()
+        if !t.is_empty() {
+            tokens.push(move t)
+        }
+    }
+    if tokens.is_empty() {
+        return .None
+    }
+    let command: str = tokens[0].clone()
+    let args: Vec<str> = Vec.new<str>()
+    for i in 1..tokens.len() {
+        args.push(tokens[i].clone())
+    }
+    .Some(McpServerConfig {
+        name: name,
+        command: command,
+        args: move args,
+        timeout_ms: 30000u64,
+    })
+}
+
+priv fn mcp_init_frames() -> str {
+    let f1: str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"tia-agent-client","version":"0.1.0"}}}"#
+    let f2: str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
+    "$f1\n$f2\n"
+}
+
+/// Build newline-delimited JSON-RPC stdin for `initialize` + `tools/list`.
+pub fn build_mcp_list_stdin() -> str {
+    let prefix: str = mcp_init_frames()
+    "${prefix}{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n"
+}
+
+/// Build newline-delimited JSON-RPC stdin for `initialize` + `tools/call`.
+pub fn build_mcp_call_stdin(remote_name: str, arguments_json: str) -> str {
+    let prefix: str = mcp_init_frames()
+    let clean_args: str = match try std.json.Value.parse(arguments_json.trim()) {
+        .Ok(v) => if v is .Object { .. } { "$v" } else { "{}" },
+        .Err(_) => "{}",
+    }
+    let name_val: std.json.Value = std.json.Value.Str { value: remote_name.clone() }
+    let encoded_name: str = "$name_val"
+    "${prefix}{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":${encoded_name},\"arguments\":${clean_args}}}\n"
+}
+
+priv fn is_id_two(v: std.json.Value) -> bool {
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] == "id" && values[i] is .Number { value: n } {
+                return n.text == "2"
+            }
+        }
+    }
+    false
+}
+
+/// Parse the `id: 2` JSON-RPC `tools/list` response into namespaced `mcp__<server>__<tool>` bindings.
+pub fn parse_mcp_tools_list_response(server_name: str, stdout: str) -> Vec<McpToolBinding> {
+    let out: Vec<McpToolBinding> = Vec.new<McpToolBinding>()
+    let lines: Vec<str> = stdout.lines()
+    for ln in lines {
+        let trimmed: str = ln.trim().clone()
+        if !trimmed.starts_with("{") {
+            continue
+        }
+        let parsed: Result<std.json.Value, std.json.Bad> = try std.json.Value.parse(trimmed)
+        let root: std.json.Value = match parsed {
+            .Ok(v) => v,
+            .Err(_) => continue,
+        }
+        if !is_id_two(root) {
+            continue
+        }
+        if root is .Object { keys, values } {
+            for ki in 0..keys.len() {
+                if keys[ki] == "result" && values[ki] is .Object { keys: rkeys, values: rvals } {
+                    for ri in 0..rkeys.len() {
+                        if rkeys[ri] == "tools" && rvals[ri] is .List { items } {
+                            for ti in 0..items.len() {
+                                let item: std.json.Value = items[ti]
+                                if item is .Object { keys: tkeys, values: tvals } {
+                                    let rname: str = ""
+                                    let desc: str = ""
+                                    let schema_json: str = r#"{"type":"object","properties":{}}"#
+                                    for fi in 0..tkeys.len() {
+                                        if tkeys[fi] == "name" && tvals[fi] is .Str { value: n } {
+                                            rname = n.clone()
+                                        } else if tkeys[fi] == "description" && tvals[fi] is .Str { value: d } {
+                                            desc = d.clone()
+                                        } else if tkeys[fi] == "inputSchema" && tvals[fi] is .Object { .. } {
+                                            schema_json = "${tvals[fi]}"
+                                        }
+                                    }
+                                    if !rname.is_empty() {
+                                        let qname: str = "mcp__${server_name}__${rname}"
+                                        let spec = tia_core.ToolSpec {
+                                            name: qname.clone(),
+                                            description: "[mcp:${server_name}] $desc",
+                                            parameters_schema_json: schema_json,
+                                            required_cap: tia_core.Capability.ProcessExec,
+                                            is_dynamic: true,
+                                        }
+                                        out.push(McpToolBinding {
+                                            qualified_name: qname,
+                                            server_name: server_name.clone(),
+                                            remote_name: rname,
+                                            spec: move spec,
+                                        })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Parse the `id: 2` JSON-RPC `tools/call` response into `(output_text, is_error)`.
+pub fn parse_mcp_tool_call_response(stdout: str) -> (str, bool) {
+    let lines: Vec<str> = stdout.lines()
+    for ln in lines {
+        let trimmed: str = ln.trim().clone()
+        if !trimmed.starts_with("{") {
+            continue
+        }
+        let parsed: Result<std.json.Value, std.json.Bad> = try std.json.Value.parse(trimmed)
+        let root: std.json.Value = match parsed {
+            .Ok(v) => v,
+            .Err(_) => continue,
+        }
+        if !is_id_two(root) {
+            continue
+        }
+        if root is .Object { keys, values } {
+            for ki in 0..keys.len() {
+                if keys[ki] == "error" && values[ki] is .Object { keys: ekeys, values: evals } {
+                    for ei in 0..ekeys.len() {
+                        if ekeys[ei] == "message" && evals[ei] is .Str { value: m } {
+                            return ("mcp rpc error: $m", true)
+                        }
+                    }
+                    return ("mcp rpc error: ${values[ki]}", true)
+                }
+                if keys[ki] == "result" && values[ki] is .Object { keys: rkeys, values: rvals } {
+                    let is_err: bool = false
+                    let text_out: str = ""
+                    for ri in 0..rkeys.len() {
+                        if rkeys[ri] == "isError" && rvals[ri] is .Bool { value: b } {
+                            is_err = b
+                        } else if rkeys[ri] == "content" && rvals[ri] is .List { items } {
+                            for ci in 0..items.len() {
+                                if items[ci] is .Object { keys: ckeys, values: cvals } {
+                                    for cfi in 0..ckeys.len() {
+                                        if ckeys[cfi] == "text" && cvals[cfi] is .Str { value: t } {
+                                            if !text_out.is_empty() {
+                                                text_out.push("\n")
+                                            }
+                                            text_out.push(t)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return (text_out, is_err)
+                }
+            }
+        }
+    }
+    ("mcp server returned no tool call response", true)
+}
+
+priv fn run_mcp_stdio_exchange(
+    server: McpServerConfig,
+    stdin_payload: str,
+) -> Result<str, str> needs { std.sys.Process } {
+    let cmd: std.sys.Command = std.sys.command(server.command)
+    for a in server.args {
+        std.sys.arg(mut cmd, a)
+    }
+    cmd.timeout_ns = server.timeout_ms * 1000000u64
+
+    let child: std.sys.PipeChild = match try std.sys.spawn_stdin(cmd) {
+        .Ok(c) => c,
+        .Err(e) => return .Err("failed to spawn MCP server '${server.name}': $e"),
+    }
+    let bytes: Vec<u8> = std.bytes.of_str(stdin_payload)
+    match try std.sys.PipeChild.write_all(mut child, bytes.view_of()) {
+        .Ok(_) => (),
+        .Err(e) => {
+            std.sys.PipeChild.abort(move child)
+            return .Err("failed writing to MCP server '${server.name}': $e")
+        },
+    }
+    match try std.sys.PipeChild.close(move child) {
+        .Ok(out) => .Ok(out.stdout),
+        .Err(e) => .Err("MCP server '${server.name}' failed: $e"),
+    }
+}
+
+priv struct McpDiscoverOne {
+    bindings: Vec<McpToolBinding>,
+    err: str,
+}
+
+/// Concurrently probe all configured external stdio MCP servers via `std.tasks.for_n_bounded`
+/// and build a unified `McpClientRegistry`.
+pub fn discover_all_mcp_tools(
+    servers: [McpServerConfig],
+) -> McpClientRegistry needs { std.tasks.Tasks, std.sys.Process } {
+    let n: u64 = servers.len()
+    if n == 0u64 {
+        return McpClientRegistry.empty()
+    }
+    let list_stdin: str = build_mcp_list_stdin()
+    let probed: Vec<McpDiscoverOne> = std.tasks.for_n_bounded<McpDiscoverOne>(n, 4u64, |i: u64| -> McpDiscoverOne {
+        let srv: McpServerConfig = servers[i].clone()
+        match run_mcp_stdio_exchange(srv, list_stdin) {
+            .Ok(stdout) => McpDiscoverOne {
+                bindings: parse_mcp_tools_list_response(srv.name, stdout),
+                err: "",
+            },
+            .Err(e) => McpDiscoverOne {
+                bindings: Vec.new<McpToolBinding>(),
+                err: e,
+            },
+        }
+    })
+    let out_servers: Vec<McpServerConfig> = Vec.with_capacity<McpServerConfig>(n)
+    for i in 0..n {
+        out_servers.push(servers[i].clone())
+    }
+    let out_bindings: Vec<McpToolBinding> = Vec.new<McpToolBinding>()
+    let out_errors: Vec<str> = Vec.new<str>()
+    for p in probed {
+        if !p.err.is_empty() {
+            out_errors.push(p.err.clone())
+        }
+        for b in p.bindings {
+            out_bindings.push(b.clone())
+        }
+    }
+    McpClientRegistry {
+        servers: move out_servers,
+        bindings: move out_bindings,
+        errors: move out_errors,
+    }
+}
+
+/// Check whether `tool_name` belongs to a discovered external MCP server.
+pub fn mcp_has_binding(reg: McpClientRegistry, tool_name: str) -> bool {
+    for b in reg.bindings {
+        if b.qualified_name == tool_name {
+            return true
+        }
+    }
+    false
+}
+
+/// Append all discovered external MCP tool specs onto `dest`.
+pub fn append_mcp_tool_specs(mut dest: Vec<tia_core.ToolSpec>, mcp_reg: McpClientRegistry) {
+    for b in mcp_reg.bindings {
+        dest.push(b.spec.clone())
+    }
+}
+
+/// Invoke an external MCP tool by qualified name (`mcp__<server>__<tool>`).
+pub fn call_mcp_tool(
+    reg: McpClientRegistry,
+    qualified_name: str,
+    arguments_json: str,
+) -> (str, bool) needs { std.sys.Process } {
+    let target_server: str = ""
+    let remote_name: str = ""
+    for b in reg.bindings {
+        if b.qualified_name == qualified_name {
+            target_server = b.server_name.clone()
+            remote_name = b.remote_name.clone()
+            break
+        }
+    }
+    if target_server.is_empty() {
+        return ("unknown external MCP tool: $qualified_name", true)
+    }
+    for s in reg.servers {
+        if s.name == target_server {
+            let stdin_str: str = build_mcp_call_stdin(remote_name, arguments_json)
+            return match run_mcp_stdio_exchange(s, stdin_str) {
+                .Ok(stdout) => parse_mcp_tool_call_response(stdout),
+                .Err(e) => (e, true),
+            }
+        }
+    }
+    ("MCP server '$target_server' not found in registry", true)
+}

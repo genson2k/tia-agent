@@ -1,0 +1,243 @@
+namespace tia_cli
+
+// ============================================================================
+// Project Auto-Discovery (`AGENTS.md`/`TIA.md`, `.tia/plugins`, `.tia/skills`,
+// `.tia/mcp.json`, repo file index) + `@file` Mention Expansion
+// ============================================================================
+
+/// Auto-discovered project instructions, plugins, skills, MCP servers, and repo files.
+pub struct ProjectDiscovery {
+    pub instructions_text: str,
+    pub instruction_files: Vec<str>,
+    pub plugin_files: Vec<str>,
+    pub skill_files: Vec<str>,
+    pub mcp_servers: Vec<McpServerConfig>,
+    pub repo_files: Vec<str>,
+}
+
+priv fn str_vec_contains(list: [str], target: str) -> bool {
+    for item in list {
+        if item == target {
+            return true
+        }
+    }
+    false
+}
+
+priv fn read_text_opt(path: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        .Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+}
+
+priv fn list_dir_opt(path: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+    match try std.sys.Fs.list(path) {
+        .Ok(entries) => entries,
+        .Err(_) => Vec.new<std.sys.DirEntry>(),
+    }
+}
+
+priv fn join_rel(dir: str, name: str) -> str {
+    if dir.is_empty() || dir == "." {
+        name.clone()
+    } else if dir.ends_with("/") {
+        "$dir$name"
+    } else {
+        "$dir/$name"
+    }
+}
+
+priv fn is_ignored_dir(name: str) -> bool {
+    name.starts_with(".")
+        || name == "target"
+        || name == "node_modules"
+        || name == "dist"
+        || name == "build"
+        || name == "__pycache__"
+}
+
+/// Walk the repository root up to `max_files` regular files for instant `@file` popup completion.
+pub fn scan_repo_files(root: str, max_files: u64) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = Vec.new<str>()
+    let stack: Vec<str> = [root.clone()]
+    while !stack.is_empty() && out.len() < max_files {
+        let dir: str = match try stack.pop() {
+            .Ok(d) => d,
+            .Err(_) => break,
+        }
+        let entries: Vec<std.sys.DirEntry> = list_dir_opt(dir)
+        for ent in entries {
+            if out.len() >= max_files {
+                break
+            }
+            let name: str = ent.name.clone()
+            let rel: str = join_rel(dir, name)
+            if ent.kind is .Dir {
+                if !is_ignored_dir(name) {
+                    stack.push(move rel)
+                }
+            } else if ent.kind is .File {
+                out.push(move rel)
+            }
+        }
+    }
+    out.sort_by { (a: str, b: str) -> std.Ordering =>
+        if a < b { .Less } else if a > b { .Greater } else { .Equal }
+    }
+    out
+}
+
+/// Auto-discover project context in `root` (`.` in production):
+/// - `TIA.md` & `AGENTS.md` instructions
+/// - `.tia/plugins/*.lua` (+ optional CLI `--plugin`)
+/// - `.tia/skills/*.md` & `.tia/skills/<name>/SKILL.md` (+ optional CLI `--skill`)
+/// - `.tia/mcp.json` (+ optional CLI `--mcp-server` specs)
+/// - Workspace file index for `@file` mentions
+pub fn discover_project(
+    root: str,
+    cli_plugin: str,
+    cli_skill: str,
+    cli_mcp_specs: [str],
+) -> ProjectDiscovery needs { std.sys.Fs } {
+    let instructions_text: str = ""
+    let instruction_files: Vec<str> = Vec.new<str>()
+    let cand_docs: Vec<str> = [join_rel(root, "TIA.md"), join_rel(root, "AGENTS.md")]
+    for doc_path in cand_docs {
+        if read_text_opt(doc_path) is .Some(raw) {
+            let trimmed: str = raw.trim().clone()
+            if !trimmed.is_empty() {
+                let capped: str = if trimmed.len() > 6000u64 {
+                    let cut: u64 = trimmed.floor_char_boundary(6000u64)
+                    "${trimmed[0..cut]}\n...[truncated]"
+                } else {
+                    trimmed
+                }
+                if !instructions_text.is_empty() {
+                    instructions_text.push("\n\n")
+                }
+                instructions_text.push("## $doc_path\n$capped")
+                instruction_files.push(doc_path.clone())
+            }
+        }
+    }
+
+    // Auto-discover .tia/plugins/*.lua
+    let plugin_files: Vec<str> = Vec.new<str>()
+    let plug_dir: str = join_rel(root, ".tia/plugins")
+    for ent in list_dir_opt(plug_dir) {
+        if ent.kind is .File && ent.name.ends_with(".lua") {
+            let p: str = join_rel(plug_dir, ent.name)
+            if !str_vec_contains(plugin_files.view_of(), p) {
+                plugin_files.push(move p)
+            }
+        }
+    }
+    if !cli_plugin.is_empty() && !str_vec_contains(plugin_files.view_of(), cli_plugin) {
+        plugin_files.push(cli_plugin.clone())
+    }
+
+    // Auto-discover .tia/skills/*.md and .tia/skills/*/SKILL.md
+    let skill_files: Vec<str> = Vec.new<str>()
+    let skills_dir: str = join_rel(root, ".tia/skills")
+    for ent in list_dir_opt(skills_dir) {
+        if ent.kind is .File && ent.name.ends_with(".md") {
+            let p: str = join_rel(skills_dir, ent.name)
+            if !str_vec_contains(skill_files.view_of(), p) {
+                skill_files.push(move p)
+            }
+        } else if ent.kind is .Dir {
+            let sub_skill: str = join_rel(join_rel(skills_dir, ent.name), "SKILL.md")
+            let sub_exists: bool = match try std.sys.Fs.exists(sub_skill) {
+                .Ok(b) => b,
+                .Err(_) => false,
+            }
+            if sub_exists && !str_vec_contains(skill_files.view_of(), sub_skill) {
+                skill_files.push(move sub_skill)
+            }
+        }
+    }
+    if !cli_skill.is_empty() && !str_vec_contains(skill_files.view_of(), cli_skill) {
+        skill_files.push(cli_skill.clone())
+    }
+
+    // Auto-discover .tia/mcp.json + CLI --mcp-server overrides
+    let mcp_servers: Vec<McpServerConfig> = Vec.new<McpServerConfig>()
+    let mcp_json_path: str = join_rel(root, ".tia/mcp.json")
+    if read_text_opt(mcp_json_path) is .Some(raw_mcp) {
+        for srv in parse_mcp_json(raw_mcp) {
+            mcp_servers.push(srv.clone())
+        }
+    }
+    for cli_spec in cli_mcp_specs {
+        if parse_mcp_cli_flag(cli_spec) is .Some(srv) {
+            let replaced: bool = for i in 0..mcp_servers.len() {
+                if mcp_servers[i].name == srv.name {
+                    mcp_servers[i] = srv.clone()
+                    break true
+                }
+            } else {
+                false
+            }
+            if !replaced {
+                mcp_servers.push(move srv)
+            }
+        }
+    }
+
+    let repo_files: Vec<str> = scan_repo_files(root, 500u64)
+    ProjectDiscovery {
+        instructions_text: instructions_text,
+        instruction_files: move instruction_files,
+        plugin_files: move plugin_files,
+        skill_files: move skill_files,
+        mcp_servers: move mcp_servers,
+        repo_files: move repo_files,
+    }
+}
+
+priv fn trim_mention_punct(raw: str) -> str {
+    let s: str = raw.clone()
+    while !s.is_empty() {
+        let last: u8 = s.byte(s.len() - 1u64)
+        let is_punct: bool = last == 44u8 || last == 59u8 || last == 58u8 || last == 41u8 || last == 93u8 || last == 63u8 || last == 33u8
+        if is_punct {
+            s = s[0..s.len() - 1u64].clone()
+        } else {
+            break
+        }
+    }
+    s
+}
+
+/// Expand `@path/to/file` mentions in `prompt` by attaching bounded file contents
+/// directly as `<attached_file path="...">` context blocks.
+pub fn expand_at_mentions(prompt: str) -> (str, Vec<str>) needs { std.sys.Fs } {
+    let attached: Vec<str> = Vec.new<str>()
+    let blocks: str = ""
+    let normalized: str = prompt.replace("\n", " ").replace("\t", " ")
+    for tok in normalized.split(" ") {
+        if tok.starts_with("@") && tok.len() > 1u64 {
+            let cand: str = trim_mention_punct(tok[1..tok.len()].clone())
+            if !cand.is_empty() && !str_vec_contains(attached.view_of(), cand) {
+                if read_text_opt(cand) is .Some(content) {
+                    let body: str = if content.len() > 6000u64 {
+                        let cut: u64 = content.floor_char_boundary(6000u64)
+                        "${content[0..cut]}\n...[truncated]"
+                    } else {
+                        content
+                    }
+                    blocks.push("\n\n<attached_file path=\"$cand\">\n$body\n</attached_file>")
+                    attached.push(move cand)
+                }
+            }
+        }
+    }
+    if blocks.is_empty() {
+        (prompt.clone(), move attached)
+    } else {
+        ("${prompt}${blocks}", move attached)
+    }
+}

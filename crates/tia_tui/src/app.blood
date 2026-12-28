@@ -19,8 +19,10 @@ pub enum TuiMsg {
     PickPaletteItem { idx: u64 },
     FocusInput,
     PickSlash { idx: u64 },
+    PickMention { idx: u64 },
     SubmitPrompt { text: str },
     SessionSync { active_branch: str, branches: Vec<str>, items: Vec<TimelineItem>, replace_items: bool, toast: str, session_path: str },
+    ProjectContextSync { repo_files: Vec<str>, mcp_server_count: u64, mcp_tool_count: u64, instruction_files: Vec<str> },
     StreamStart { prompt: str },
     StreamTextDelta { delta: str, tok_per_sec: f32 },
     StreamThinkingDelta { delta: str },
@@ -61,6 +63,11 @@ pub struct TuiState {
     pub history_draft: str,
     pub slash_commands: Vec<SlashSuggestion>,
     pub slash_selected: u64,
+    pub repo_files: Vec<str>,
+    pub mention_selected: u64,
+    pub mcp_server_count: u64,
+    pub mcp_tool_count: u64,
+    pub instruction_files: Vec<str>,
     pub pending_submits: Vec<str>,
     pub session_path: str,
     pub plugin_count: u64,
@@ -148,6 +155,11 @@ pub fn TuiState.new(model_name: str) -> TuiState {
         history_draft: "",
         slash_commands: builtin_slash_suggestions(),
         slash_selected: 0u64,
+        repo_files: Vec.new<str>(),
+        mention_selected: 0u64,
+        mcp_server_count: 0u64,
+        mcp_tool_count: 0u64,
+        instruction_files: Vec.new<str>(),
         pending_submits: Vec.new<str>(),
         session_path: ".tia/sessions/latest.jsonl",
         plugin_count: 0u64,
@@ -190,6 +202,10 @@ priv fn msg_pick_palette(idx: u64) -> TuiMsg {
 
 priv fn msg_pick_slash(idx: u64) -> TuiMsg {
     TuiMsg.PickSlash { idx }
+}
+
+priv fn msg_pick_mention(idx: u64) -> TuiMsg {
+    TuiMsg.PickMention { idx }
 }
 
 priv fn estimate_timeline_rows(s: TuiState) -> f32 {
@@ -345,6 +361,11 @@ pub fn TuiState.demo() -> TuiState {
         history_draft: "",
         slash_commands: builtin_slash_suggestions(),
         slash_selected: 0u64,
+        repo_files: ["workspace.blood", "crates/tia_tools/src/patch_engine.blood"],
+        mention_selected: 0u64,
+        mcp_server_count: 0u64,
+        mcp_tool_count: 0u64,
+        instruction_files: Vec.new<str>(),
         pending_submits: Vec.new<str>(),
         session_path: ".tia/sessions/demo.jsonl",
         plugin_count: 2u64,
@@ -456,17 +477,20 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
             mut v,
             mut s.input,
             s.slash_commands.view_of(),
+            s.repo_files.view_of(),
             FooterProps {
                 toast_text: s.toast_text.clone(),
                 toast_progress: s.motion.toast_slide.x,
                 active_animations: active_anim,
                 input_focused: s.input_focused,
                 slash_selected: s.slash_selected,
+                mention_selected: s.mention_selected,
                 history_count: s.history.len(),
                 placeholder: s.input_preview.clone(),
             },
             TuiMsg.FocusInput,
             msg_pick_slash,
+            msg_pick_mention,
         )
         let pheight: u64 = tia_motion.palette_height(s.motion, 14u64)
         if s.palette_open || pheight > 0 {
@@ -619,6 +643,23 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
                         return update(mut s, TuiMsg.SubmitPrompt { text: cmd.name })
                     }
                 }
+            }
+            tui.Action.Redraw
+        }
+        .PickMention { idx } => {
+            s.mention_selected = idx
+            let _ = complete_selected_mention(mut s)
+            s.input_focused = true
+            tui.Action.Redraw
+        }
+        .ProjectContextSync { repo_files, mcp_server_count, mcp_tool_count, instruction_files } => {
+            s.repo_files = repo_files.clone()
+            s.mcp_server_count = mcp_server_count
+            s.mcp_tool_count = mcp_tool_count
+            s.instruction_files = instruction_files.clone()
+            if mcp_server_count > 0u64 || !instruction_files.is_empty() {
+                s.toast_text = "Auto-loaded ${instruction_files.len()} doc(s) · ${mcp_server_count} MCP (${mcp_tool_count} tools) · ${repo_files.len()} @files"
+                tia_motion.trigger_toast(mut s.motion)
             }
             tui.Action.Redraw
         }
@@ -1007,6 +1048,29 @@ priv fn complete_selected_slash(mut s: TuiState) -> bool {
     false
 }
 
+priv fn complete_selected_mention(mut s: TuiState) -> bool {
+    let cur: str = s.input.text()
+    let active: Option<(u64, str)> = active_at_mention(cur)
+    let (at_pos, query): (u64, str) = match active {
+        .Some(pair) => pair,
+        .None => return false,
+    }
+    let matches: Vec<u64> = filter_file_mentions(s.repo_files.view_of(), query, 6u64)
+    if matches.is_empty() {
+        return false
+    }
+    let idx: u64 = if s.mention_selected >= matches.len() { 0u64 } else { s.mention_selected }
+    if matches.get_view(idx) is .Some(fi) {
+        if s.repo_files.get_view(fi) is .Some(path) {
+            let prefix: str = if at_pos > 0u64 { cur[0..at_pos].clone() } else { "" }
+            s.input.set_text("${prefix}@${path} ")
+            s.mention_selected = 0u64
+            return true
+        }
+    }
+    false
+}
+
 /// Route a decoded terminal key, resize, or mouse event to state updates.
 pub fn on_key(mut s: TuiState, ev: terminal.Event) -> tui.Action {
     match ev {
@@ -1207,14 +1271,30 @@ pub fn on_key(mut s: TuiState, ev: terminal.Event) -> tui.Action {
         let cur_text: str = s.input.text()
         let slash_matches: Vec<u64> = filter_slash_suggestions(s.slash_commands.view_of(), cur_text)
         let has_slash: bool = !slash_matches.is_empty()
+        let mention_matches: Vec<u64> = if !has_slash {
+            match active_at_mention(cur_text) {
+                .Some((_, mq)) => filter_file_mentions(s.repo_files.view_of(), mq, 6u64),
+                .None => Vec.new<u64>(),
+            }
+        } else {
+            Vec.new<u64>()
+        }
+        let has_mention: bool = !mention_matches.is_empty()
         if has_slash && tui.matches_chord(tui.chord(terminal.KEY_TAB, 0), ev) {
             let _ = complete_selected_slash(mut s)
+            return tui.Action.Redraw
+        }
+        if has_mention && tui.matches_chord(tui.chord(terminal.KEY_TAB, 0), ev) {
+            let _ = complete_selected_mention(mut s)
             return tui.Action.Redraw
         }
         if tui.matches_chord(tui.chord(terminal.KEY_UP, 0), ev) {
             if has_slash {
                 let shown: u64 = if slash_matches.len() > 5u64 { 5u64 } else { slash_matches.len() }
                 s.slash_selected = if s.slash_selected == 0u64 { shown - 1u64 } else { s.slash_selected - 1u64 }
+            } else if has_mention {
+                let shown: u64 = mention_matches.len()
+                s.mention_selected = if s.mention_selected == 0u64 { shown - 1u64 } else { s.mention_selected - 1u64 }
             } else {
                 history_step_prev(mut s)
             }
@@ -1224,12 +1304,29 @@ pub fn on_key(mut s: TuiState, ev: terminal.Event) -> tui.Action {
             if has_slash {
                 let shown: u64 = if slash_matches.len() > 5u64 { 5u64 } else { slash_matches.len() }
                 s.slash_selected = (s.slash_selected + 1u64) % shown
+            } else if has_mention {
+                let shown: u64 = mention_matches.len()
+                s.mention_selected = (s.mention_selected + 1u64) % shown
             } else {
                 history_step_next(mut s)
             }
             return tui.Action.Redraw
         }
         if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0), ev) {
+            if has_mention {
+                let exact_match: bool = match active_at_mention(cur_text) {
+                    .Some((_, mq)) => for rf in s.repo_files {
+                        if rf == mq { break true }
+                    } else {
+                        false
+                    },
+                    .None => false,
+                }
+                if !exact_match {
+                    let _ = complete_selected_mention(mut s)
+                    return tui.Action.Redraw
+                }
+            }
             if has_slash {
                 let idx: u64 = if s.slash_selected >= slash_matches.len() { 0u64 } else { s.slash_selected }
                 if slash_matches.get_cloned(idx) is .Some(si) {
@@ -1259,6 +1356,7 @@ pub fn on_key(mut s: TuiState, ev: terminal.Event) -> tui.Action {
                 match act {
                     .Changed => {
                         s.slash_selected = 0u64
+                        s.mention_selected = 0u64
                         return tui.Action.Redraw
                     },
                     .Submit => {

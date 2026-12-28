@@ -68,6 +68,12 @@ pub fn builtin_slash_suggestions() -> Vec<SlashSuggestion> {
         needs_arg: false,
     })
     out.push(SlashSuggestion {
+        name: "/mcp",
+        usage: "/mcp",
+        description: "List connected external MCP servers and tools",
+        needs_arg: false,
+    })
+    out.push(SlashSuggestion {
         name: "/undo",
         usage: "/undo",
         description: "Rollback last edit/write wave checkpoint (Ctrl+Z / u)",
@@ -166,6 +172,68 @@ pub fn filter_slash_suggestions(all: [SlashSuggestion], input_text: str) -> Vec<
     }
     for pair in scored {
         out.push(pair.0)
+    }
+    out
+}
+
+/// Detect an active `@file` mention token at the tail of `input_text`.
+/// Returns `.Some((at_byte_offset, query_after_at))` when typing `@...`.
+pub fn active_at_mention(input_text: str) -> Option<(u64, str)> {
+    let n: u64 = input_text.len()
+    if n == 0u64 {
+        return .None
+    }
+    let tok_start: u64 = 0u64
+    let i: u64 = n
+    while i > 0u64 {
+        i -= 1u64
+        let b: u8 = input_text.byte(i)
+        if b == 32u8 || b == 9u8 || b == 10u8 {
+            tok_start = i + 1u64
+            break
+        }
+    }
+    if tok_start >= n || input_text.byte(tok_start) != 64u8 {
+        return .None
+    }
+    let query: str = input_text[tok_start + 1u64..n].clone()
+    .Some((tok_start, query))
+}
+
+/// Fuzzy-filter `files` for the active `@file` mention popup (returns top `limit` indices).
+pub fn filter_file_mentions(files: [str], query: str, limit: u64) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new<u64>()
+    let n: u64 = files.len()
+    if n == 0u64 || limit == 0u64 {
+        return out
+    }
+    if query.is_empty() {
+        let cap: u64 = if n > limit { limit } else { n }
+        for i in 0..cap {
+            out.push(i)
+        }
+        return out
+    }
+    let m: fuzzy.Matcher = fuzzy.Matcher.new(.Smart)
+    let scored: Vec<(u64, i64)> = Vec.new<(u64, i64)>()
+    for i in 0..n {
+        let p: str = files[i]
+        if p == query {
+            scored.push((i, 50000i64))
+        } else if p.ends_with(query) {
+            scored.push((i, 20000i64 - p.len().to_i64()))
+        } else if p.contains(query) {
+            scored.push((i, 12000i64 - p.len().to_i64()))
+        } else if m.score_only(query, p) is .Some(sc) {
+            scored.push((i, sc))
+        }
+    }
+    scored.sort_by { (a: (u64, i64), b: (u64, i64)) -> std.Ordering =>
+        if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal }
+    }
+    let cap: u64 = if scored.len() > limit { limit } else { scored.len() }
+    for r in 0..cap {
+        out.push(scored[r].0)
     }
     out
 }
@@ -1101,30 +1169,41 @@ pub fn draw_command_palette<Msg>(
     }
 }
 
-/// Properties for rendering the Cyber-Neon composer footer and slash autocomplete.
+/// Properties for rendering the Cyber-Neon composer footer, slash & `@file` autocomplete.
 pub struct FooterProps {
     pub toast_text: str,
     pub toast_progress: f32,
     pub active_animations: bool,
     pub input_focused: bool,
     pub slash_selected: u64,
+    pub mention_selected: u64,
     pub history_count: u64,
     pub placeholder: str,
 }
 
-/// Draw the animated toast banner, slash autocomplete popup, real `tui.text_input`
+/// Draw the animated toast banner, slash / `@file` autocomplete popups, real `tui.text_input`
 /// composer bar, and neon keybind hints.
 pub fn draw_footer<Msg>(
     mut v: tui.View<Msg>,
     mut input: tui.TextInputState,
     slash_cmds: [SlashSuggestion],
+    repo_files: [str],
     props: FooterProps,
     move on_focus_input: Msg,
     on_pick_slash: fn(u64) -> Msg,
+    on_pick_mention: fn(u64) -> Msg,
 ) {
     let cur_text: str = input.text()
     let slash_matches: Vec<u64> = if props.input_focused {
         filter_slash_suggestions(slash_cmds, cur_text)
+    } else {
+        Vec.new<u64>()
+    }
+    let mention_matches: Vec<u64> = if props.input_focused && slash_matches.is_empty() {
+        match active_at_mention(cur_text) {
+            .Some((_, mq)) => filter_file_mentions(repo_files, mq, 6u64),
+            .None => Vec.new<u64>(),
+        }
     } else {
         Vec.new<u64>()
     }
@@ -1213,6 +1292,50 @@ pub fn draw_footer<Msg>(
                 }
             }
         }
+        if !mention_matches.is_empty() {
+            let mm: u64 = mention_matches.len()
+            let msel: u64 = if props.mention_selected >= mm { mm - 1u64 } else { props.mention_selected }
+            v.col_keyed(
+                "mention_popup",
+                tui.Box {
+                    width: .Fill,
+                    height: .Hug,
+                    background: bg_elevated(),
+                    border: .LeftThin,
+                    border_color: neon_cyan(),
+                    padding: .x(1),
+                    gap: 0,
+                },
+            ) { mut v =>
+                v.text(
+                    "@file attach · ↑↓ select · Tab/Enter insert",
+                    tui.TextOptions { foreground: neon_emerald(), background: bg_elevated(), bold: true },
+                )
+                for r in 0..mm {
+                    let fi: u64 = mention_matches[r]
+                    let fpath: str = repo_files[fi]
+                    let is_sel: bool = r == msel
+                    let fg: tui.Color = if is_sel { bg_obsidian() } else { ink_primary() }
+                    let bg: tui.Color = if is_sel { neon_cyan() } else { bg_elevated() }
+                    v.row_keyed(
+                        "mention_item_$r",
+                        tui.Box {
+                            width: .Fill,
+                            height: .fixed(1),
+                            gap: 1,
+                            background: bg,
+                            padding: .x(1),
+                        },
+                    ) { mut v =>
+                        v.text(
+                            "@$fpath",
+                            tui.TextOptions { foreground: fg, background: bg, bold: is_sel },
+                        )
+                    }
+                    v.on_click(on_pick_mention(r))
+                }
+            }
+        }
         let bar_bg: tui.Color = if props.input_focused { bg_elevated() } else { bg_surface() }
         let bar_border: tui.Border = if props.input_focused { .LeftThick } else { .LeftThin }
         let bar_border_col: tui.Color = if props.input_focused { neon_cyan() } else { border_subtle() }
@@ -1255,9 +1378,9 @@ pub fn draw_footer<Msg>(
         }
         v.on_click(move on_focus_input)
         let mode_hint: str = if props.input_focused {
-            "Ctrl+K Palette · Enter Send · Tab Slash · ↑↓ Hist · Esc Nav · q Quit"
+            "Ctrl+K Palette · Tab /@ · Ctrl+Z Undo · Esc Nav · q Quit"
         } else {
-            "Ctrl+K Palette · i Type · / Slash · Ctrl+B Branches · q Quit"
+            "Ctrl+K Palette · i Type · / · u Undo · Ctrl+B · q Quit"
         }
         v.text(
             mode_hint,

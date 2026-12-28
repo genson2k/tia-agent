@@ -365,7 +365,7 @@ test "execute_wave_parallel runs conflict-free builtins via std.tasks alongside 
                     access: .Barrier,
                 },
             ]
-            let out: ParallelWaveOutcome = execute_wave_parallel(0u64, calls.view_of(), reg, mut plugins, inbox, waker)
+            let out: ParallelWaveOutcome = execute_wave_parallel(0u64, calls.view_of(), reg, McpClientRegistry.empty(), mut plugins, inbox, waker)
             assert out.results.len() == 4u64
             assert out.executed_count == 3u64
             assert out.denied_count == 1u64
@@ -585,4 +585,66 @@ test "swarm parser, NDJSON stdin/stdout codec, and delegate tool spec work deter
     assert formatted.contains("Swarm #1 (1/1 ok")
     assert formatted.contains("w1:auditor OK")
     assert formatted.contains("all 7 crates clean")
+}
+
+test "MCP client config parser, wire codec, and response parsers work deterministically" {
+    let raw_cfg: str = r#"{"mcpServers":{"helper":{"command":"./tia","args":["--mcp-stdio","--plugin","plugins/example_audit.lua"],"timeoutMs":15000}}}"#
+    let srvs: Vec<McpServerConfig> = parse_mcp_json(raw_cfg)
+    assert srvs.len() == 1u64
+    assert srvs[0].name == "helper"
+    assert srvs[0].command == "./tia"
+    assert srvs[0].args.len() == 3u64
+    assert srvs[0].timeout_ms == 15000u64
+
+    let cli_srv_opt: Option<McpServerConfig> = parse_mcp_cli_flag("ext=./tia --mcp-stdio")
+    assert cli_srv_opt is .Some(_)
+    let .Some(cli_srv) = cli_srv_opt else { assert false; return }
+    assert cli_srv.name == "ext" && cli_srv.command == "./tia" && cli_srv.args.len() == 1u64
+
+    let list_in: str = build_mcp_list_stdin()
+    assert list_in.contains("\"tools/list\"")
+    let call_in: str = build_mcp_call_stdin("word_stats", r#"{"text":"hi mcp"}"#)
+    assert call_in.contains("\"tools/call\"")
+    assert call_in.contains("\"word_stats\"")
+
+    let fake_list_out: str = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"word_stats\",\"description\":\"Count words\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}}}}]}}\n"
+    let bindings: Vec<McpToolBinding> = parse_mcp_tools_list_response("helper", fake_list_out)
+    assert bindings.len() == 1u64
+    assert bindings[0].qualified_name == "mcp__helper__word_stats"
+    assert bindings[0].remote_name == "word_stats"
+
+    let fake_call_out: str = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"words=2\"}],\"isError\":false}}\n"
+    let (txt, is_err): (str, bool) = parse_mcp_tool_call_response(fake_call_out)
+    assert !is_err && txt == "words=2"
+}
+
+test "discover_project auto-loads TIA.md, AGENTS.md, .tia/plugins, .tia/skills, .tia/mcp.json and expands @mentions under MemFs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all(".tia/plugins")?
+        std.sys.Fs.make_dir_all(".tia/skills/ops")?
+        std.sys.Fs.make_dir_all("src")?
+        std.sys.write_text("TIA.md", "Always prefer Blood typed effects.")?
+        std.sys.write_text("AGENTS.md", "Keep blood lint at 0/0/0.")?
+        std.sys.write_text(".tia/plugins/local.lua", "tia_log('p','ok')")?
+        std.sys.write_text(".tia/skills/ops/SKILL.md", "---\nname: ops\ndescription: Ops skill\ntriggers: [deploy]\n---\nRun safely")?
+        std.sys.write_text(".tia/mcp.json", r#"{"mcpServers":{"local":{"command":"./tia","args":["--mcp-stdio"]}}}"#)?
+        std.sys.write_text("src/app.blood", "pub fn hello() -> str { \"hi\" }\n")?
+
+        let disc: ProjectDiscovery = discover_project(".", "", "", ["cli=./tia --mcp-stdio"])
+        assert disc.instruction_files.len() == 2u64
+        assert disc.instructions_text.contains("Blood typed effects")
+        assert disc.instructions_text.contains("0/0/0")
+        assert disc.plugin_files.len() == 1u64
+        assert disc.plugin_files[0].contains("local.lua")
+        assert disc.skill_files.len() == 1u64
+        assert disc.skill_files[0].contains("SKILL.md")
+        assert disc.mcp_servers.len() == 2u64
+        assert disc.repo_files.len() >= 3u64
+
+        let (expanded, attached): (str, Vec<str>) = expand_at_mentions("Explain @src/app.blood, please!")
+        assert attached.len() == 1u64
+        assert attached[0] == "src/app.blood"
+        assert expanded.contains("<attached_file path=\"src/app.blood\">")
+        assert expanded.contains("pub fn hello()")
+    }
 }
