@@ -21,10 +21,9 @@ pub fn canonical_path(p: str) -> str {
             ()
         } else if part == ".." {
             if segs.len() > 0u64 && segs[segs.len() - 1u64] != ".." {
-                let _removed: str = try {
-                    segs.pop()?
-                } catch {
-                    std.NotFound {} => "",
+                match try segs.pop() {
+                    .Ok(_) => (),
+                    .Err(std.NotFound {}) => (),
                 }
             } else if !absolute {
                 segs.push(part.clone())

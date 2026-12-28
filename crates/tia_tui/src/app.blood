@@ -225,13 +225,15 @@ pub fn draw(s: TuiState, mut v: tui.View<TuiMsg>) {
     ) { mut v =>
         draw_neon_header(
             mut v,
-            s.model_name,
-            s.active_branch,
-            s.phase_label,
-            spinner,
-            tok_rate,
-            s.motion.context_fill.x,
-            shimmer,
+            NeonHeaderProps {
+                model: s.model_name.clone(),
+                branch: s.active_branch.clone(),
+                phase_label: s.phase_label.clone(),
+                spinner: spinner,
+                tok_rate: tok_rate,
+                ctx_ratio: s.motion.context_fill.x,
+                shimmer_phase: shimmer,
+            },
         )
         v.col_keyed(
             "main_body",

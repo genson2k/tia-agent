@@ -73,19 +73,30 @@ priv fn count_diff_hunks(items: [TimelineItem]) -> u64 {
     hunks
 }
 
+/// Telemetry props rendered in the Cyber-Neon header bar.
+pub struct NeonHeaderProps {
+    pub model: str,
+    pub branch: str,
+    pub phase_label: str,
+    pub spinner: str,
+    pub tok_rate: str,
+    pub ctx_ratio: f32,
+    pub shimmer_phase: f32,
+}
+
 /// Draw the Cyber-Neon telemetry header with shimmering badge, orbital spinner,
 /// branch tag, rolling token rate, and eighth-block context meter.
 pub fn draw_neon_header<Msg>(
     mut v: tui.View<Msg>,
-    model: str,
-    branch: str,
-    phase_label: str,
-    spinner: str,
-    tok_rate: str,
-    ctx_ratio: f32,
-    shimmer_phase: f32,
+    props: NeonHeaderProps,
 ) {
-    let shimmer: tui.Color = shimmer_accent(shimmer_phase)
+    let model: str = props.model
+    let branch: str = props.branch
+    let phase_label: str = props.phase_label
+    let spinner: str = props.spinner
+    let tok_rate: str = props.tok_rate
+    let ctx_ratio: f32 = props.ctx_ratio
+    let shimmer: tui.Color = shimmer_accent(props.shimmer_phase)
     v.col_keyed(
         "neon_header",
         tui.Box {

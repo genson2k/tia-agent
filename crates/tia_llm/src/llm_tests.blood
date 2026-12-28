@@ -319,7 +319,11 @@ test "scripted provider and retry backoff" {
         }
         let got = complete_with_retry(cfg, req, 2)?
         assert got.text == "scripted"
-        let ok = try { LlmProvider.complete(cfg, req)?; true } catch { LlmError.EmptyResponse => false, _ => false }
+        let ok = match try LlmProvider.complete(cfg, req) {
+            .Ok(_) => true,
+            .Err(LlmError.EmptyResponse) => false,
+            .Err(_) => true,
+        }
         assert !ok
     }
 }
@@ -342,9 +346,10 @@ test "complete_with_retry retries retryable errors" {
             tools: [],
             stream: false,
         }
-        let ok = try { complete_with_retry(bad_cfg, req, 2)?; true } catch {
-            LlmError.RateLimited { retry_after_ms } => if retry_after_ms == 10 { false } else { true },
-            _ => true,
+        let ok = match try complete_with_retry(bad_cfg, req, 2) {
+            .Ok(_) => true,
+            .Err(LlmError.RateLimited { retry_after_ms }) => retry_after_ms != 10,
+            .Err(_) => true,
         }
         assert !ok
         let good = LlmProvider.complete(cfg, req)?

@@ -11,7 +11,7 @@ pub enum MatchTier {
     FuzzyAnchor,
 }
 
-@derive(Eq, Show)
+@derive(Copy, Eq, Show)
 pub enum PatchError {
     NotFound { hunk_index: u64, best_score_milli: u64 },
     Ambiguous { hunk_index: u64, match_count: u64 },
@@ -143,13 +143,20 @@ priv fn line_content_at(text: str, pos: u64) -> str {
     text[pos..i].clone()
 }
 
-priv fn adapt_replacement(
+priv struct AdaptSpec {
     new_text: str,
     old_text: str,
     matched_first_line: str,
     target_eol: str,
     old_ends_newline: bool,
-) -> str {
+}
+
+priv fn adapt_replacement(spec: AdaptSpec) -> str {
+    let new_text: str = spec.new_text
+    let old_text: str = spec.old_text
+    let matched_first_line: str = spec.matched_first_line
+    let target_eol: str = spec.target_eol
+    let old_ends_newline: bool = spec.old_ends_newline
     if new_text.is_empty() {
         if old_ends_newline {
             return target_eol.clone()
@@ -175,7 +182,7 @@ priv fn adapt_replacement(
         if ln.trim().is_empty() {
             // keep empty lines empty
         } else if already_aligned {
-            out.push(ln.clone())
+            out.push(ln)
         } else {
             let rest: str = ln.clone()
             if !old_common.is_empty() && ln.starts_with(old_common) {
@@ -438,14 +445,26 @@ priv fn resolve_hunk(
                 let st: u64 = sp.0
                 let en: u64 = sp.1
                 let first_line: str = line_content_at(original, st)
-                let repl: str = adapt_replacement(hunk.new_text, hunk.old_text, first_line, target_eol, old_ends_nl)
+                let repl: str = adapt_replacement(AdaptSpec {
+                    new_text: hunk.new_text.clone(),
+                    old_text: hunk.old_text.clone(),
+                    matched_first_line: first_line,
+                    target_eol: target_eol.clone(),
+                    old_ends_newline: old_ends_nl,
+                })
                 edits.push(ResolvedEdit { hunk_index: hunk_index, start: st, end: en, replacement: repl })
             }
         } else {
             let st: u64 = spans[0u64].0
             let en: u64 = spans[0u64].1
             let first_line: str = line_content_at(original, st)
-            let repl: str = adapt_replacement(hunk.new_text, hunk.old_text, first_line, target_eol, old_ends_nl)
+            let repl: str = adapt_replacement(AdaptSpec {
+                new_text: hunk.new_text.clone(),
+                old_text: hunk.old_text.clone(),
+                matched_first_line: first_line,
+                target_eol: target_eol.clone(),
+                old_ends_newline: old_ends_nl,
+            })
             edits.push(ResolvedEdit { hunk_index: hunk_index, start: st, end: en, replacement: repl })
         }
         return (edits, .WhitespaceNormalized)
@@ -464,7 +483,13 @@ priv fn resolve_hunk(
         fail .NotFound { hunk_index: hunk_index, best_score_milli: best }
     }
     let first_line: str = line_content_at(original, st)
-    let repl: str = adapt_replacement(hunk.new_text, hunk.old_text, first_line, target_eol, old_ends_nl)
+    let repl: str = adapt_replacement(AdaptSpec {
+        new_text: hunk.new_text.clone(),
+        old_text: hunk.old_text.clone(),
+        matched_first_line: first_line,
+        target_eol: target_eol.clone(),
+        old_ends_newline: old_ends_nl,
+    })
     let edits: Vec<ResolvedEdit> = Vec.new<ResolvedEdit>()
     edits.push(ResolvedEdit { hunk_index: hunk_index, start: st, end: en, replacement: repl })
     return (edits, .FuzzyAnchor)

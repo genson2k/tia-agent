@@ -100,8 +100,10 @@ priv fn is_dynamic_tool(rt: AgentRuntime, name: str) -> bool {
 }
 
 priv fn fsm_safe(mut rt: AgentRuntime, ev: tia_core.FsmEvent) -> tia_core.AgentPhase {
-    let phase: tia_core.AgentPhase = try { tia_core.step(mut rt.fsm, ev)? } catch { _ => rt.fsm.phase }
-    phase
+    match try tia_core.step(mut rt.fsm, ev) {
+        .Ok(p) => p,
+        .Err(_) => rt.fsm.phase,
+    }
 }
 
 priv fn record_tool_result(
@@ -146,7 +148,7 @@ pub fn handle_slash_command(mut rt: AgentRuntime, input: str) -> Option<str> {
             return .Some("usage: /branch <name>")
         }
         let res: str = try {
-            tia_core.create_branch(mut rt.dag, arg.clone())?
+            tia_core.create_branch(mut rt.dag, arg)?
             "branched to $arg"
         } catch {
             e => "branch error: $e"
@@ -158,7 +160,7 @@ pub fn handle_slash_command(mut rt: AgentRuntime, input: str) -> Option<str> {
             return .Some("usage: /checkout <name>")
         }
         let res: str = try {
-            tia_core.checkout_branch(mut rt.dag, arg.clone())?
+            tia_core.checkout_branch(mut rt.dag, arg)?
             let head: u64 = rt.dag.head ?? 0u64
             rt.bus.emit(move tia_core.AgentEvent.BranchSwitched {
                 branch_name: arg.clone(),
@@ -236,8 +238,9 @@ pub fn handle_slash_command(mut rt: AgentRuntime, input: str) -> Option<str> {
         }
         return .Some(res)
     }
-    let res2: str = try { rt.plugins.run_command(cmd, arg)? } catch {
-        _ => "unknown slash command: /$cmd — try /tools, /branches, /skills"
+    let res2: str = match try rt.plugins.run_command(cmd, arg) {
+        .Ok(out) => out,
+        .Err(_) => "unknown slash command: /$cmd — try /tools, /branches, /skills",
     }
     .Some(res2)
 }
@@ -265,7 +268,7 @@ pub fn run_turn(
         let _ = fsm_safe(mut rt, tia_core.FsmEvent.Reset)
     }
     let _ = fsm_safe(mut rt, tia_core.FsmEvent.SubmitPrompt)
-    let user_msg: tia_core.Message = tia_core.message_text(tia_core.Role.User, prompt.clone(), false)
+    let user_msg: tia_core.Message = tia_core.message_text(tia_core.Role.User, prompt, false)
     let _ = tia_core.append(mut rt.dag, move user_msg, turn_id)
     rt.bus.emit(move tia_core.AgentEvent.TurnStarted { turn_id, prompt: prompt.clone() })
 
@@ -330,7 +333,7 @@ pub fn run_turn(
         if resp.tool_calls.len() == 0u64 {
             reply = resp.text.clone()
             let assistant_msg: tia_core.Message =
-                tia_core.message_text(tia_core.Role.Assistant, reply.clone(), false)
+                tia_core.message_text(tia_core.Role.Assistant, reply, false)
             let _ = tia_core.append(mut rt.dag, move assistant_msg, turn_id)
             let _ = fsm_safe(mut rt, tia_core.FsmEvent.CompleteTurn)
             settled = true
@@ -388,10 +391,9 @@ pub fn run_turn(
                 let payload: str = "${call.name} ${call.arguments_json}"
                 let denied_here: bool = false
                 if has_hook(rt, "before_tool") {
-                    let verdict: tia_dynamic.HookVerdict = try {
-                        rt.plugins.run_hook("before_tool", payload)?
-                    } catch {
-                        _ => tia_dynamic.HookVerdict.Allow
+                    let verdict: tia_dynamic.HookVerdict = match try rt.plugins.run_hook("before_tool", payload) {
+                        .Ok(v) => v,
+                        .Err(_) => tia_dynamic.HookVerdict.Allow,
                     }
                     match verdict {
                         .Deny { reason } => {
@@ -433,13 +435,17 @@ pub fn run_turn(
                             },
                         }
                     } else {
-                        tia_tools.execute_builtin(rt.registry, call.clone())
+                        tia_tools.execute_builtin(rt.registry, call)
                     }
                     if has_hook(rt, "after_tool") {
-                        let _ = try {
-                            rt.plugins.run_hook("after_tool", result.output.clone())?
-                        } catch {
-                            _ => tia_dynamic.HookVerdict.Allow
+                        match try rt.plugins.run_hook("after_tool", result.output) {
+                            .Ok(_) => (),
+                            .Err(err) => {
+                                rt.bus.emit(move tia_core.AgentEvent.PluginLog {
+                                    plugin: "after_tool",
+                                    message: "hook error: $err",
+                                })
+                            },
                         }
                     }
                     executed += 1u64
@@ -457,7 +463,7 @@ pub fn run_turn(
             reply = "max tool rounds reached"
         }
         let assistant_msg: tia_core.Message =
-            tia_core.message_text(tia_core.Role.Assistant, reply.clone(), false)
+            tia_core.message_text(tia_core.Role.Assistant, reply, false)
         let _ = tia_core.append(mut rt.dag, move assistant_msg, turn_id)
         let _ = fsm_safe(mut rt, tia_core.FsmEvent.CompleteTurn)
     }

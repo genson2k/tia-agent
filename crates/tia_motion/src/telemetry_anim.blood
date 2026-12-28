@@ -7,6 +7,7 @@ namespace tia_motion
 
 /// Spring-damped continuous numeric counter for tokens/sec, total tokens,
 /// and cost micro-dollars.
+@derive(Copy)
 pub struct SmoothCounter {
     pub value: motion.Value,
 }

@@ -204,8 +204,10 @@ pub layer LlmProvider.Scripted(move responses: Vec<LlmResponse>): LlmProvider {
             |mut st: Vec<LlmResponse>| -> Option<LlmResponse> {
                 match st.get_cloned(0) {
                     .Some(r) => {
-                        let _ = st.remove(0) ?? r.clone()
-                        .Some(r)
+                        match try st.remove(0) {
+                            .Ok(_) => .Some(r),
+                            .Err(std.NotFound {}) => .None,
+                        }
                     },
                     .None => .None,
                 }

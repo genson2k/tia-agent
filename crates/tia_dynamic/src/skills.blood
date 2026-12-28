@@ -113,6 +113,7 @@ pub fn SkillRegistry.skills(reg: SkillRegistry) -> Vec<SkillDoc> {
     reg.skills.clone()
 }
 
+@derive(Copy)
 priv struct SkillHit {
     priv index: u64,
     priv score: i64,
@@ -162,15 +163,13 @@ pub fn SkillRegistry.match_skills(reg: SkillRegistry, query: str, max_results: u
     for i in 0..reg.skills.len() {
         let s = reg.skills[i]
         let total: i64 = 0
-        let matched = true
-        for term in terms {
+        let matched: bool = for term in terms {
             match best_field_score(mut m, term, s) {
                 .Some(sc) => total += sc,
-                .None => {
-                    matched = false
-                    break
-                },
+                .None => break false,
             }
+        } else {
+            true
         }
         if matched {
             hits.push(SkillHit { index: i, score: total })

@@ -275,9 +275,7 @@ pub fn PluginHost.run_command(mut h: PluginHost, cmd: str, arg: str) -> str fail
 
 pub fn PluginHost.take_logs(mut h: PluginHost) -> Vec<str> {
     std.sync.Shared.with_mutex(h.state) { mut st =>
-        let out = st.logs.clone()
-        st.logs.clear()
-        out
+        std.mem.take(mut st.logs)
     }
 }
 

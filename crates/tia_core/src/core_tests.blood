@@ -72,41 +72,33 @@ test "session dag: O(1) branching, branch checkout, LCA and time travel" {
 
 test "session dag: branch and checkout errors are typed" {
     let dag: SessionDag = SessionDag.new()
-    let bad_empty: bool = try {
-        create_branch(mut dag, "x")?
-        false
-    } catch {
-        CoreError.NotFound { .. } => true,
-        _ => false,
+    let bad_empty: bool = match try create_branch(mut dag, "x") {
+        .Ok(_) => false,
+        .Err(CoreError.NotFound { .. }) => true,
+        .Err(_) => false,
     }
     assert bad_empty
 
     let m: Message = message_text(.User, "hi", false)
     let _ = append(mut dag, move m, 0u64)
-    let dup: bool = try {
-        create_branch(mut dag, "main")?
-        false
-    } catch {
-        CoreError.BranchExists { .. } => true,
-        _ => false,
+    let dup: bool = match try create_branch(mut dag, "main") {
+        .Ok(_) => false,
+        .Err(CoreError.BranchExists { .. }) => true,
+        .Err(_) => false,
     }
     assert dup
 
-    let missing: bool = try {
-        checkout_branch(mut dag, "ghost")?
-        false
-    } catch {
-        CoreError.BranchNotFound { .. } => true,
-        _ => false,
+    let missing: bool = match try checkout_branch(mut dag, "ghost") {
+        .Ok(_) => false,
+        .Err(CoreError.BranchNotFound { .. }) => true,
+        .Err(_) => false,
     }
     assert missing
 
-    let bad_node: bool = try {
-        checkout_node(mut dag, 77u64)?
-        false
-    } catch {
-        CoreError.NotFound { .. } => true,
-        _ => false,
+    let bad_node: bool = match try checkout_node(mut dag, 77u64) {
+        .Ok(_) => false,
+        .Err(CoreError.NotFound { .. }) => true,
+        .Err(_) => false,
     }
     assert bad_node
 }
@@ -148,12 +140,10 @@ test "session dag: JSONL roundtrip preserves nodes, branches, head and active br
     assert a2.branch_tag == b2.branch_tag
     assert message_plain_text(a2.message) == message_plain_text(b2.message)
 
-    let bad: bool = try {
-        let _ = from_jsonl("not-json\n")?
-        false
-    } catch {
-        CoreError.MalformedJsonl { .. } => true,
-        _ => false,
+    let bad: bool = match try from_jsonl("not-json\n") {
+        .Ok(_) => false,
+        .Err(CoreError.MalformedJsonl { .. }) => true,
+        .Err(_) => false,
     }
     assert bad
 }
@@ -465,22 +455,18 @@ test "state machine: happy path, locks, cancellation and reset" {
 
 test "state machine: invalid transitions fail with InvalidTransition and retry counter increments" {
     let fsm: AgentFsm = AgentFsm.new()
-    let bad: bool = try {
-        let _ = step(mut fsm, .BeginStream)?
-        false
-    } catch {
-        CoreError.InvalidTransition { from, event } => from == "Idle" && event == "BeginStream",
-        _ => false,
+    let bad: bool = match try step(mut fsm, .BeginStream) {
+        .Ok(_) => false,
+        .Err(CoreError.InvalidTransition { from, event }) => from == "Idle" && event == "BeginStream",
+        .Err(_) => false,
     }
     assert bad
 
     let _ = step(mut fsm, .SubmitPrompt)?
-    let bad2: bool = try {
-        let _ = step(mut fsm, .StartToolWave)?
-        false
-    } catch {
-        CoreError.InvalidTransition { from, .. } => from == "Planning",
-        _ => false,
+    let bad2: bool = match try step(mut fsm, .StartToolWave) {
+        .Ok(_) => false,
+        .Err(CoreError.InvalidTransition { from, .. }) => from == "Planning",
+        .Err(_) => false,
     }
     assert bad2
 
@@ -489,12 +475,10 @@ test "state machine: invalid transitions fail with InvalidTransition and retry c
     assert fsm.active_locks == 0u64
     assert fsm.retry_count == 1u64
 
-    let bad3: bool = try {
-        let _ = step(mut fsm, .SubmitPrompt)?
-        false
-    } catch {
-        CoreError.InvalidTransition { from, .. } => from == "Failed",
-        _ => false,
+    let bad3: bool = match try step(mut fsm, .SubmitPrompt) {
+        .Ok(_) => false,
+        .Err(CoreError.InvalidTransition { from, .. }) => from == "Failed",
+        .Err(_) => false,
     }
     assert bad3
 }
@@ -599,12 +583,9 @@ impl verify.Model<FsmModelState, FsmAct> for FsmModel {
                 retry_count: s.retry_count,
                 max_retries: m.max_retries,
             }
-            let ok: bool = try {
-                let _ = step(mut fsm, fsm_act_event(a))?
-                true
-            } catch {
-                CoreError.InvalidTransition { .. } => false,
-                _ => false,
+            let ok: bool = match try step(mut fsm, fsm_act_event(a)) {
+                .Ok(_) => true,
+                .Err(_) => false,
             }
             if ok {
                 out.push(a)
@@ -618,12 +599,9 @@ impl verify.Model<FsmModelState, FsmAct> for FsmModel {
             retry_count: s.retry_count,
             max_retries: m.max_retries,
         }
-        let ok: bool = try {
-            let _ = step(mut fsm, fsm_act_event(a))?
-            true
-        } catch {
-            CoreError.InvalidTransition { .. } => false,
-            _ => false,
+        let ok: bool = match try step(mut fsm, fsm_act_event(a)) {
+            .Ok(_) => true,
+            .Err(_) => false,
         }
         if !ok {
             return .None

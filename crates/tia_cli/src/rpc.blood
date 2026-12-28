@@ -13,19 +13,26 @@ priv fn rpc_error(msg: str) -> str {
     w.finish()
 }
 
+priv fn rpc_str_field(c: std.json.Cursor, key: str) -> Option<str> {
+    match try c.opt_str(key) {
+        .Ok(opt) => opt,
+        .Err(_) => .None,
+    }
+}
+
 pub fn handle_rpc_line(
     mut rt: AgentRuntime,
     line: str,
 ) -> (str, bool) needs { tia_llm.LlmProvider, std.sys.Fs, std.sys.Process } {
     let bytes = std.bytes.of_str(line.trim().clone())
     let c: std.json.Cursor = std.json.Cursor.new(bytes.view_of())
-    let cmd: str = try { c.str_or("cmd", "")? } catch { std.json.Bad { .. } => "" }
+    let cmd: str = rpc_str_field(c, "cmd") ?? ""
     if cmd.is_empty() {
         return (rpc_error("missing or invalid cmd field"), false)
     }
 
     if cmd == "prompt" {
-        let text: str = try { c.str_or("text", "")? } catch { std.json.Bad { .. } => "" }
+        let text: str = rpc_str_field(c, "text") ?? ""
         let report: TurnReport = run_turn(mut rt, text)
         let w = std.json.Writer.new()
         w.begin_object()
@@ -47,12 +54,12 @@ pub fn handle_rpc_line(
     }
 
     if cmd == "branch" {
-        let name: str = try { c.str_or("name", "")? } catch { std.json.Bad { .. } => "" }
+        let name: str = rpc_str_field(c, "name") ?? ""
         if name.is_empty() {
             return (rpc_error("branch requires name"), false)
         }
         let err: str = try {
-            tia_core.create_branch(mut rt.dag, name.clone())?
+            tia_core.create_branch(mut rt.dag, name)?
             ""
         } catch {
             e => "$e"
@@ -70,12 +77,12 @@ pub fn handle_rpc_line(
     }
 
     if cmd == "checkout" {
-        let name: str = try { c.str_or("name", "")? } catch { std.json.Bad { .. } => "" }
+        let name: str = rpc_str_field(c, "name") ?? ""
         if name.is_empty() {
             return (rpc_error("checkout requires name"), false)
         }
         let err: str = try {
-            tia_core.checkout_branch(mut rt.dag, name.clone())?
+            tia_core.checkout_branch(mut rt.dag, name)?
             ""
         } catch {
             e => "$e"
@@ -98,8 +105,8 @@ pub fn handle_rpc_line(
     }
 
     if cmd == "load_plugin" {
-        let name: str = try { c.str_or("name", "")? } catch { std.json.Bad { .. } => "" }
-        let source: str = try { c.str_or("source", "")? } catch { std.json.Bad { .. } => "" }
+        let name: str = rpc_str_field(c, "name") ?? ""
+        let source: str = rpc_str_field(c, "source") ?? ""
         if name.is_empty() {
             return (rpc_error("load_plugin requires name"), false)
         }

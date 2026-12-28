@@ -33,6 +33,7 @@ PROVIDER OPTIONS:
   --base-url <url>        Override provider base URL
   --protocol openai|anthropic
   --plugin <file.lua>     Load a sandboxed Lua plugin at startup
+  --skill <file.md>       Load a dynamic SKILL.md document at startup
 
 ENVIRONMENT:
   OPENAI_API_KEY          Enables live OpenAI Chat Completions
@@ -52,13 +53,24 @@ priv fn env_key(name: str) -> str needs { std.sys.Env } {
     }
 }
 
-priv fn make_runtime(
+priv struct LaunchOpts {
     mock_flag: bool,
     protocol: str,
     model: str,
     base_url: str,
     plugin_path: str,
+    skill_path: str,
+}
+
+priv fn make_runtime(
+    opts: LaunchOpts,
 ) -> (AgentRuntime, bool, str) needs { std.sys.Env, std.sys.Fs } fails { tia_dynamic.PluginError } {
+    let mock_flag: bool = opts.mock_flag
+    let protocol: str = opts.protocol
+    let model: str = opts.model
+    let base_url: str = opts.base_url
+    let plugin_path: str = opts.plugin_path
+    let skill_path: str = opts.skill_path
     let key: str = if protocol == "anthropic" {
         env_key("ANTHROPIC_API_KEY")
     } else {
@@ -116,19 +128,37 @@ priv fn make_runtime(
     let rt: AgentRuntime = AgentRuntime.new(move cfg)?
     let plugin_err: str = ""
     if !plugin_path.is_empty() {
-        let src: str = try {
-            std.sys.Fs.read_text(plugin_path)?
+        let src_opt: Option<str> = try {
+            .Some(std.sys.Fs.read_text(plugin_path)?)
         } catch {
-            std.sys.IoError { .. } => "",
-            std.Malformed { .. } => "",
+            std.sys.IoError { .. } => .None,
+            std.Malformed { .. } => .None,
         }
-        if !src.is_empty() {
-            plugin_err = try {
-                load_lua_plugin(mut rt, "cli-plugin", src)?
-                ""
-            } catch {
-                e => "$e"
-            }
+        match src_opt {
+            .Some(src) => {
+                if !src.is_empty() {
+                    plugin_err = try {
+                        load_lua_plugin(mut rt, "cli-plugin", src)?
+                        ""
+                    } catch {
+                        e => "$e"
+                    }
+                }
+            },
+            .None => {
+                plugin_err = "could not read plugin file: $plugin_path"
+            },
+        }
+    }
+    if !skill_path.is_empty() {
+        let skill_opt: Option<str> = try {
+            .Some(std.sys.Fs.read_text(skill_path)?)
+        } catch {
+            std.sys.IoError { .. } => .None,
+            std.Malformed { .. } => .None,
+        }
+        if skill_opt is .Some(md) {
+            load_skill(mut rt, skill_path, md)
         }
     }
     return (rt, use_mock, plugin_err)
@@ -147,7 +177,10 @@ priv fn read_stdin_text() -> str needs { std.sys.Stdio } fails { std.sys.IoError
             break
         }
     }
-    try { buf.to_str()? } catch { std.Malformed { .. } => "" }
+    match try buf.to_str() {
+        .Ok(s) => s,
+        .Err(_) => "",
+    }
 }
 
 priv fn run_rpc_loop(
@@ -158,7 +191,7 @@ priv fn run_rpc_loop(
     for line in lines {
         let trimmed: str = line.trim().clone()
         if !trimmed.is_empty() {
-            let (out, quit): (str, bool) = handle_rpc_line(mut rt, trimmed.clone())
+            let (out, quit): (str, bool) = handle_rpc_line(mut rt, trimmed)
             std.sys.Stdio.write_out(out)?
             std.sys.Stdio.write_out("\n")?
             if quit {
@@ -184,6 +217,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let base_url: str = ""
         let protocol: str = "openai"
         let plugin_path: str = ""
+        let skill_path: str = ""
 
         let i: u64 = 0u64
         while i < args.len() {
@@ -229,6 +263,11 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                     i += 1u64
                     plugin_path = args[i].clone()
                 }
+            } else if a == "--skill" {
+                if i + 1u64 < args.len() {
+                    i += 1u64
+                    skill_path = args[i].clone()
+                }
             }
             i += 1u64
         }
@@ -251,8 +290,16 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             return tia_tui.run_interactive(mut state)
         }
         if mode == "print" || rpc {
+            let opts: LaunchOpts = LaunchOpts {
+                mock_flag: mock,
+                protocol: protocol,
+                model: model,
+                base_url: base_url,
+                plugin_path: plugin_path,
+                skill_path: skill_path,
+            }
             let built: Result<(AgentRuntime, bool, str), tia_dynamic.PluginError> =
-                try make_runtime(mock, protocol.clone(), model.clone(), base_url.clone(), plugin_path.clone())
+                try make_runtime(opts)
             let pair: (AgentRuntime, bool, str) = match built {
                 .Ok(p) => p,
                 .Err(e) => {

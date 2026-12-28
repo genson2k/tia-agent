@@ -52,7 +52,7 @@ pub fn EventBus.emit(mut bus: EventBus, move ev: tia_core.AgentEvent) -> u64 {
             bus.records.drop_front(drop_n)
         }
         let prev: u64 = match bus.topics.lookup(topic) {
-            .Some(c) => c.clone(),
+            .Some(c) => c,
             .None => 0,
         }
         bus.topics.insert(topic, prev + 1)
@@ -85,7 +85,7 @@ pub fn EventBus.len(bus: EventBus) -> u64 {
 /// Number of emitted events for one topic.
 pub fn EventBus.topic_count(bus: EventBus, topic: str) -> u64 {
     match bus.topics.lookup(topic) {
-        .Some(c) => c.clone(),
+        .Some(c) => c,
         .None => 0,
     }
 }
