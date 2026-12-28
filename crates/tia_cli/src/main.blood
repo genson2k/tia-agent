@@ -10,7 +10,7 @@ pub fn demo_snapshot() -> str {
     for _ in 0..15u64 {
         let _ = tia_tui.update(mut state, tia_tui.TuiMsg.Tick { dt_ms: 16u64 })
     }
-    tia_tui.render_snapshot(state, 100u16, 28u16)
+    tia_tui.render_snapshot(mut state, 100u16, 28u16)
 }
 
 priv fn help_text() -> str {
@@ -35,6 +35,8 @@ PROVIDER OPTIONS:
   --protocol openai|anthropic
   --plugin <file.lua>     Load a sandboxed Lua plugin at startup
   --skill <file.md>       Load a dynamic SKILL.md document at startup
+  --session <path.jsonl>  SessionDag JSONL file (default: .tia/sessions/latest.jsonl)
+  --new-session           Start a fresh empty session instead of resuming existing JSONL
 
 ENVIRONMENT:
   OPENAI_API_KEY          Enables live OpenAI Chat Completions
@@ -239,20 +241,236 @@ priv fn tool_card_from_result(
     }
 }
 
+priv fn save_dag_status(path: str, dag: tia_core.SessionDag) -> str needs { std.sys.Fs } {
+    match try save_session_dag(path, dag) {
+        .Ok(_) => "saved (${dag.nodes.len()} nodes)",
+        .Err(e) => "save failed: $e",
+    }
+}
+
+priv fn handle_tui_slash(
+    mut dag: tia_core.SessionDag,
+    reg: tia_tools.ToolRegistry,
+    session_path: str,
+    raw: str,
+    inbox: std.sync.Channel<tia_tui.TuiMsg>,
+    waker: terminal.Waker,
+) -> bool needs { std.sys.Fs, terminal.TermWakeSys } {
+    let trimmed: str = raw.trim().clone()
+    if !trimmed.starts_with("/") {
+        return false
+    }
+    let body: str = trimmed[1..trimmed.len()].clone()
+    let cmd: str = body.clone()
+    let arg: str = ""
+    let sep: Option<u64> = try { .Some(body.find(" ")?) } catch { std.NotFound { .. } => .None }
+    if sep is .Some(idx) {
+        cmd = body[0..idx].trim().clone()
+        arg = body[idx + 1u64..body.len()].trim().clone()
+    }
+    if cmd == "quit" {
+        let _ = save_dag_status(session_path, dag)
+        let _ = inbox.send(tia_tui.TuiMsg.Quit)
+        let _ = waker.wake()
+        return true
+    }
+    if cmd == "branch" {
+        if arg.is_empty() {
+            let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+                active_branch: dag.active_branch.clone(),
+                branches: dag_branch_list(dag),
+                items: [],
+                replace_items: false,
+                toast: "usage: /branch <name>",
+                session_path: session_path.clone(),
+            })
+            let _ = waker.wake()
+            return true
+        }
+        let toast: str = match try tia_core.create_branch(mut dag, arg) {
+            .Ok(_) => {
+                let st: str = save_dag_status(session_path, dag)
+                "Branched to $arg · $st"
+            },
+            .Err(e) => "Branch error: $e",
+        }
+        let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+            active_branch: dag.active_branch.clone(),
+            branches: dag_branch_list(dag),
+            items: [],
+            replace_items: false,
+            toast: toast,
+            session_path: session_path.clone(),
+        })
+        let _ = waker.wake()
+        return true
+    }
+    if cmd == "checkout" {
+        if arg.is_empty() {
+            let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+                active_branch: dag.active_branch.clone(),
+                branches: dag_branch_list(dag),
+                items: [],
+                replace_items: false,
+                toast: "usage: /checkout <name>",
+                session_path: session_path.clone(),
+            })
+            let _ = waker.wake()
+            return true
+        }
+        let mut_replace: bool = false
+        let toast: str = match try tia_core.checkout_branch(mut dag, arg) {
+            .Ok(_) => {
+                mut_replace = true
+                let st: str = save_dag_status(session_path, dag)
+                "Checked out $arg · $st"
+            },
+            .Err(e) => "Checkout error: $e",
+        }
+        let items: Vec<tia_tui.TimelineItem> = if mut_replace {
+            timeline_items_from_dag(dag)
+        } else {
+            []
+        }
+        let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+            active_branch: dag.active_branch.clone(),
+            branches: dag_branch_list(dag),
+            items: move items,
+            replace_items: mut_replace,
+            toast: toast,
+            session_path: session_path.clone(),
+        })
+        let _ = waker.wake()
+        return true
+    }
+    if cmd == "branches" {
+        let list: Vec<str> = dag_branch_list(dag)
+        let joined: str = std.text.join(list, ", ")
+        let card = tia_tui.TimelineItem {
+            kind: "plugin",
+            title: "Session Branches (active: ${dag.active_branch})",
+            body: joined,
+            badge: "DAG",
+            is_error: false,
+            diff_lines: Vec.new<str>(),
+        }
+        let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+            active_branch: dag.active_branch.clone(),
+            branches: move list,
+            items: [card],
+            replace_items: false,
+            toast: "Active branch: ${dag.active_branch}",
+            session_path: session_path.clone(),
+        })
+        let _ = waker.wake()
+        return true
+    }
+    if cmd == "tools" {
+        let body_txt: str = ""
+        for t in reg.tools {
+            if !body_txt.is_empty() { body_txt.push("\n") }
+            body_txt.push("${t.name} — ${t.description}")
+        }
+        let card = tia_tui.TimelineItem {
+            kind: "tool",
+            title: "Registered Tools (${reg.tools.len()})",
+            body: body_txt,
+            badge: "TOOLS",
+            is_error: false,
+            diff_lines: Vec.new<str>(),
+        }
+        let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+            active_branch: dag.active_branch.clone(),
+            branches: dag_branch_list(dag),
+            items: [card],
+            replace_items: false,
+            toast: "${reg.tools.len()} built-in tools ready",
+            session_path: session_path.clone(),
+        })
+        let _ = waker.wake()
+        return true
+    }
+    if cmd == "session" {
+        let card = tia_tui.TimelineItem {
+            kind: "plugin",
+            title: "Session Persistence",
+            body: "path: $session_path\nbranch: ${dag.active_branch}\nnodes: ${dag.nodes.len()}",
+            badge: "JSONL",
+            is_error: false,
+            diff_lines: Vec.new<str>(),
+        }
+        let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+            active_branch: dag.active_branch.clone(),
+            branches: dag_branch_list(dag),
+            items: [card],
+            replace_items: false,
+            toast: "Session: $session_path (${dag.nodes.len()} nodes)",
+            session_path: session_path.clone(),
+        })
+        let _ = waker.wake()
+        return true
+    }
+    let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+        active_branch: dag.active_branch.clone(),
+        branches: dag_branch_list(dag),
+        items: [],
+        replace_items: false,
+        toast: "Unknown slash command: /$cmd",
+        session_path: session_path.clone(),
+    })
+    let _ = waker.wake()
+    true
+}
+
 priv fn run_tui_streaming(
     provider: tia_llm.ProviderConfig,
-    prompt: str,
+    initial_prompt: str,
+    session_path: str,
+    fresh_session: bool,
 ) -> u8 needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Stdio, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
-    let state: tia_tui.TuiState = tia_tui.TuiState.live(provider.model, prompt)
+    let loaded_dag: Option<tia_core.SessionDag> = if fresh_session {
+        .None
+    } else {
+        load_session_dag(session_path)
+    }
+    let dag: tia_core.SessionDag = match loaded_dag {
+        .Some(d) => d,
+        .None => tia_core.SessionDag.new(),
+    }
+    let resumed_nodes: u64 = dag.nodes.len()
+    let state: tia_tui.TuiState = tia_tui.TuiState.live(provider.model, "")
+    state.session_path = session_path.clone()
+    state.active_branch = dag.active_branch.clone()
+    state.branches = dag_branch_list(dag)
+    if resumed_nodes > 0u64 {
+        state.items = timeline_items_from_dag(dag)
+        state.history = user_history_from_dag(dag)
+        state.toast_text = "Resumed $resumed_nodes nodes · branch ${dag.active_branch}"
+        tia_motion.trigger_toast(mut state.motion)
+    }
+    if !initial_prompt.is_empty() {
+        let _ = tia_tui.update(mut state, tia_tui.TuiMsg.SubmitPrompt { text: initial_prompt.clone() })
+    }
+
     let wake: terminal.WakeChannel = terminal.WakeChannel.open()
     defer terminal.WakeChannel.close(move wake)
     let waker_tick: terminal.Waker = wake.waker()
     let waker_sse: terminal.Waker = wake.waker()
     let inbox: std.sync.Channel<tia_tui.TuiMsg> = std.sync.Channel.new<tia_tui.TuiMsg>(256u64)
     defer std.sync.Channel.release(inbox)
+    let prompt_ch: std.sync.Channel<str> = std.sync.Channel.new<str>(64u64)
+    defer std.sync.Channel.release(prompt_ch)
+
+    // Drain any initial queued prompt into prompt_ch before entering the UI loop
+    if !state.pending_submits.is_empty() {
+        let init_batch: Vec<str> = std.mem.take(mut state.pending_submits)
+        for p in init_batch {
+            let _ = prompt_ch.send(p.clone())
+        }
+    }
 
     let prov_copy: tia_llm.ProviderConfig = provider.clone()
-    let prompt_copy: str = prompt.clone()
+    let spath_copy: str = session_path.clone()
     let exit_code: u8 = 0u8
     scope {
         let tick_task = fork {
@@ -270,129 +488,163 @@ priv fn run_tui_streaming(
                 }
             }
         }
-        let sse_task = fork {
-            let start_ns: u64 = std.perf.now_ns()
-            let first_ns: u64 = 0u64
-            let streamed_chars: u64 = 0u64
-            let total_in: u64 = 0u64
-            let total_out: u64 = 0u64
-            let wave_counter: u64 = 0u64
+        let agent_task = fork {
+            let work_loaded: Option<tia_core.SessionDag> = if fresh_session { .None } else { load_session_dag(spath_copy) }
+            let work_dag: tia_core.SessionDag = match work_loaded {
+                .Some(d) => d,
+                .None => tia_core.SessionDag.new(),
+            }
             let reg: tia_tools.ToolRegistry = tia_tools.ToolRegistry.new()
-            let messages: Vec<tia_core.Message> = [
-                tia_core.message_text(tia_core.Role.User, prompt_copy, false),
-            ]
-            let round: u64 = 0u64
-            let done_ok: bool = false
-            while round < 8u64 && !done_ok {
-                let req: tia_llm.LlmRequest = tia_llm.LlmRequest {
-                    system_prompt: "You are TIA, a Cyber-Neon native coding agent built in Blood. Use tools cleanly and report concisely.",
-                    messages: messages.clone(),
-                    tools: reg.tools.clone(),
-                    stream: true,
+            let budget: tia_core.BudgetConfig = tia_core.BudgetConfig {
+                max_tokens: 128000u64,
+                reserve_output_tokens: 8192u64,
+                decay_lambda: 0.05,
+                head_lines: 20u64,
+                tail_lines: 20u64,
+            }
+            let turn_num: u64 = work_dag.nodes.len()
+            let wave_counter: u64 = 0u64
+            loop {
+                let next_prompt: str = match try prompt_ch.recv() {
+                    .Ok(p) => p,
+                    .Err(_) => break,
                 }
-                let res: Result<tia_llm.LlmResponse, tia_llm.LlmError> = try tia_llm.stream_http(prov_copy, req) { delta =>
-                    let now_ns: u64 = std.perf.now_ns()
-                    match delta {
-                        .Text { delta } => {
-                            if first_ns == 0u64 {
-                                first_ns = now_ns
-                            }
-                            streamed_chars += delta.len()
-                            let elapsed_s: f32 = ((now_ns - start_ns).to_f64() / 1000000000.0).to_f32()
-                            let est_tok: f32 = streamed_chars.to_f32() / 4.0
-                            let rate: f32 = if elapsed_s > 0.01 { est_tok / elapsed_s } else { 0.0 }
-                            let _ = inbox.send(tia_tui.TuiMsg.StreamTextDelta { delta: delta.clone(), tok_per_sec: rate })
-                            let _ = waker_sse.wake()
-                        },
-                        .Thinking { delta } => {
-                            let _ = inbox.send(tia_tui.TuiMsg.StreamThinkingDelta { delta: delta.clone() })
-                            let _ = waker_sse.wake()
-                        },
-                        _ => (),
+                if handle_tui_slash(mut work_dag, reg, spath_copy, next_prompt, inbox, waker_sse) {
+                    continue
+                }
+                turn_num += 1u64
+                let user_msg: tia_core.Message = tia_core.message_text(tia_core.Role.User, next_prompt, false)
+                let _ = tia_core.append(mut work_dag, move user_msg, turn_num)
+                let _ = save_dag_status(spath_copy, work_dag)
+
+                let start_ns: u64 = std.perf.now_ns()
+                let first_ns: u64 = 0u64
+                let streamed_chars: u64 = 0u64
+                let total_in: u64 = 0u64
+                let total_out: u64 = 0u64
+                let round: u64 = 0u64
+                let done_ok: bool = false
+                while round < 8u64 && !done_ok {
+                    let lineage = tia_core.active_lineage(work_dag)
+                    let (messages, _plan) = tia_core.plan_context(lineage.view_of(), budget)
+                    let req: tia_llm.LlmRequest = tia_llm.LlmRequest {
+                        system_prompt: "You are TIA, a Cyber-Neon native coding agent built in Blood. Use tools cleanly and report concisely.",
+                        messages: move messages,
+                        tools: reg.tools.clone(),
+                        stream: true,
                     }
-                }
-                match res {
-                    .Ok(resp) => {
-                        total_in += resp.usage.input_tokens
-                        let out_tok: u64 = if resp.usage.output_tokens > 0u64 {
-                            resp.usage.output_tokens
-                        } else {
-                            tia_core.estimate_tokens(resp.text)
-                        }
-                        total_out += out_tok
-                        if resp.tool_calls.is_empty() {
-                            done_ok = true
-                        } else {
-                            let parts: Vec<tia_core.ContentPart> = []
-                            if !resp.text.is_empty() {
-                                parts.push(.Text { text: resp.text.clone() })
-                            }
-                            let resolved: Vec<tia_core.ToolCall> = []
-                            for tc in resp.tool_calls {
-                                parts.push(.ToolUse { call: tc.clone() })
-                                let access = tia_tools.infer_access(tc.name, tc.arguments_json)
-                                resolved.push(tia_core.ToolCall {
-                                    id: tc.id.clone(),
-                                    name: tc.name.clone(),
-                                    arguments_json: tc.arguments_json.clone(),
-                                    access: access,
-                                })
-                            }
-                            messages.push(tia_core.Message {
-                                role: tia_core.Role.Assistant,
-                                parts: move parts,
-                                pinned: false,
-                                estimated_tokens: tia_core.estimate_tokens(resp.text),
-                            })
-                            let plan = tia_core.plan_tool_waves(resolved.view_of())
-                            for wave in plan.waves {
-                                let _ = inbox.send(tia_tui.TuiMsg.ToolWaveStart {
-                                    wave_index: wave_counter,
-                                    call_count: wave.len(),
-                                })
+                    let res: Result<tia_llm.LlmResponse, tia_llm.LlmError> = try tia_llm.stream_http(prov_copy, req) { delta =>
+                        let now_ns: u64 = std.perf.now_ns()
+                        match delta {
+                            .Text { delta } => {
+                                if first_ns == 0u64 {
+                                    first_ns = now_ns
+                                }
+                                streamed_chars += delta.len()
+                                let elapsed_s: f32 = ((now_ns - start_ns).to_f64() / 1000000000.0).to_f32()
+                                let est_tok: f32 = streamed_chars.to_f32() / 4.0
+                                let rate: f32 = if elapsed_s > 0.01 { est_tok / elapsed_s } else { 0.0 }
+                                let _ = inbox.send(tia_tui.TuiMsg.StreamTextDelta { delta: delta.clone(), tok_per_sec: rate })
                                 let _ = waker_sse.wake()
-                                for idx in wave {
-                                    let call = resolved[idx].clone()
-                                    let result = tia_tools.execute_builtin(reg, call)
-                                    let _ = inbox.send(tool_card_from_result(call, result))
-                                    let _ = waker_sse.wake()
-                                    let est_out: u64 = tia_core.estimate_tokens(result.output)
-                                    messages.push(tia_core.Message {
-                                        role: tia_core.Role.Tool,
-                                        parts: [.ToolOutput { result: result }],
-                                        pinned: false,
-                                        estimated_tokens: est_out,
+                            },
+                            .Thinking { delta } => {
+                                let _ = inbox.send(tia_tui.TuiMsg.StreamThinkingDelta { delta: delta.clone() })
+                                let _ = waker_sse.wake()
+                            },
+                            _ => (),
+                        }
+                    }
+                    match res {
+                        .Ok(resp) => {
+                            total_in += resp.usage.input_tokens
+                            let out_tok: u64 = if resp.usage.output_tokens > 0u64 {
+                                resp.usage.output_tokens
+                            } else {
+                                tia_core.estimate_tokens(resp.text)
+                            }
+                            total_out += out_tok
+                            if resp.tool_calls.is_empty() {
+                                let final_msg: tia_core.Message =
+                                    tia_core.message_text(tia_core.Role.Assistant, resp.text, false)
+                                let _ = tia_core.append(mut work_dag, move final_msg, turn_num)
+                                let _ = save_dag_status(spath_copy, work_dag)
+                                done_ok = true
+                            } else {
+                                let parts: Vec<tia_core.ContentPart> = []
+                                if !resp.text.is_empty() {
+                                    parts.push(.Text { text: resp.text.clone() })
+                                }
+                                let resolved: Vec<tia_core.ToolCall> = []
+                                for tc in resp.tool_calls {
+                                    parts.push(.ToolUse { call: tc.clone() })
+                                    let access = tia_tools.infer_access(tc.name, tc.arguments_json)
+                                    resolved.push(tia_core.ToolCall {
+                                        id: tc.id.clone(),
+                                        name: tc.name.clone(),
+                                        arguments_json: tc.arguments_json.clone(),
+                                        access: access,
                                     })
                                 }
-                                wave_counter += 1u64
+                                let asst_msg: tia_core.Message = tia_core.Message {
+                                    role: tia_core.Role.Assistant,
+                                    parts: move parts,
+                                    pinned: false,
+                                    estimated_tokens: tia_core.estimate_tokens(resp.text),
+                                }
+                                let _ = tia_core.append(mut work_dag, move asst_msg, turn_num)
+                                let plan = tia_core.plan_tool_waves(resolved.view_of())
+                                for wave in plan.waves {
+                                    let _ = inbox.send(tia_tui.TuiMsg.ToolWaveStart {
+                                        wave_index: wave_counter,
+                                        call_count: wave.len(),
+                                    })
+                                    let _ = waker_sse.wake()
+                                    for idx in wave {
+                                        let call = resolved[idx].clone()
+                                        let result = tia_tools.execute_builtin(reg, call)
+                                        let _ = inbox.send(tool_card_from_result(call, result))
+                                        let _ = waker_sse.wake()
+                                        let est_out: u64 = tia_core.estimate_tokens(result.output)
+                                        let tool_msg: tia_core.Message = tia_core.Message {
+                                            role: tia_core.Role.Tool,
+                                            parts: [.ToolOutput { result: result }],
+                                            pinned: false,
+                                            estimated_tokens: est_out,
+                                        }
+                                        let _ = tia_core.append(mut work_dag, move tool_msg, turn_num)
+                                    }
+                                    wave_counter += 1u64
+                                }
+                                let _ = save_dag_status(spath_copy, work_dag)
                             }
-                        }
-                    },
-                    .Err(err) => {
-                        let _ = inbox.send(tia_tui.TuiMsg.StreamError { detail: "$err" })
-                        let _ = waker_sse.wake()
-                        break
-                    },
+                        },
+                        .Err(err) => {
+                            let _ = inbox.send(tia_tui.TuiMsg.StreamError { detail: "$err" })
+                            let _ = waker_sse.wake()
+                            break
+                        },
+                    }
+                    round += 1u64
                 }
-                round += 1u64
-            }
-            if done_ok {
-                let end_ns: u64 = std.perf.now_ns()
-                let total_ms: u64 = (end_ns - start_ns) / 1000000u64
-                let ttft_ms: u64 = if first_ns > start_ns { (first_ns - start_ns) / 1000000u64 } else { total_ms }
-                let _ = inbox.send(tia_tui.TuiMsg.StreamComplete {
-                    input_tokens: total_in,
-                    output_tokens: total_out,
-                    ttft_ms: ttft_ms,
-                    total_ms: total_ms,
-                })
-                let _ = waker_sse.wake()
+                if done_ok {
+                    let end_ns: u64 = std.perf.now_ns()
+                    let total_ms: u64 = (end_ns - start_ns) / 1000000u64
+                    let ttft_ms: u64 = if first_ns > start_ns { (first_ns - start_ns) / 1000000u64 } else { total_ms }
+                    let _ = inbox.send(tia_tui.TuiMsg.StreamComplete {
+                        input_tokens: total_in,
+                        output_tokens: total_out,
+                        ttft_ms: ttft_ms,
+                        total_ms: total_ms,
+                    })
+                    let _ = waker_sse.wake()
+                }
             }
         }
-        exit_code = tia_tui.run_interactive_with_channel(mut state, inbox, wake)
+        exit_code = tia_tui.run_interactive_session(mut state, inbox, prompt_ch, wake)
+        std.sync.Channel.close(prompt_ch)
         std.sync.Channel.close(inbox)
         std.tasks.Task.join_ok(move tick_task)
-        std.tasks.Task.join_ok(move sse_task)
+        std.tasks.Task.join_ok(move agent_task)
     }
     exit_code
 }
@@ -494,7 +746,7 @@ priv fn run_stream_live(
             std.sys.Stdio.write_out("tokens: in=${resp.usage.input_tokens} out=$out_tok gen_tok_per_s=${tok_s.to_u64()}\n")?
             std.sys.Stdio.write_out("network_gap: avg=${avg_gap_ms.to_u64()}ms max=${max_gap_ms.to_u64()}ms | pacer_60fps_frames=$pacer_frames\n")?
             std.sys.Stdio.write_out("\n=== CYBER-NEON TUI SETTLED FRAME ===\n")?
-            std.sys.Stdio.write_out(tia_tui.render_snapshot(state, 100u16, 26u16))?
+            std.sys.Stdio.write_out(tia_tui.render_snapshot(mut state, 100u16, 26u16))?
             std.sys.Stdio.write_out("\n")?
             0u8
         },
@@ -521,6 +773,8 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let protocol: str = "openai"
         let plugin_path: str = ""
         let skill_path: str = ""
+        let session_path: str = default_session_path()
+        let fresh_session: bool = false
 
         let i: u64 = 0u64
         while i < args.len() {
@@ -585,6 +839,13 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                     i += 1u64
                     skill_path = args[i].clone()
                 }
+            } else if a == "--session" {
+                if i + 1u64 < args.len() {
+                    i += 1u64
+                    session_path = args[i].clone()
+                }
+            } else if a == "--new-session" {
+                fresh_session = true
             }
             i += 1u64
         }
@@ -623,17 +884,8 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 plugin_path: plugin_path,
                 skill_path: skill_path,
             }
-            let (provider, use_mock) = resolve_provider(opts)
-            if !prompt.is_empty() || !use_mock {
-                let p: str = if prompt.is_empty() {
-                    "Explain in 4 concise bullet points how TIA-Agent combines Blood typed effects, spring physics, and parallel tool waves."
-                } else {
-                    prompt
-                }
-                return run_tui_streaming(provider, p)
-            }
-            let state: tia_tui.TuiState = tia_tui.TuiState.demo()
-            return tia_tui.run_interactive(mut state)
+            let (provider, _use_mock) = resolve_provider(opts)
+            return run_tui_streaming(provider, prompt, session_path, fresh_session)
         }
         if mode == "print" || rpc {
             let opts: LaunchOpts = LaunchOpts {

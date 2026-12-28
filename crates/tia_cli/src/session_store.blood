@@ -1,0 +1,141 @@
+namespace tia_cli
+
+// ============================================================================
+// Persistent SessionDag JSONL Storage (.tia/sessions/*.jsonl) & TUI Hydration
+// ============================================================================
+
+pub fn default_session_path() -> str {
+    ".tia/sessions/latest.jsonl"
+}
+
+/// Persist `dag` to `path` (creating parent directories automatically).
+pub fn save_session_dag(path: str, dag: tia_core.SessionDag) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    match try std.path.parent(path) {
+        .Ok(dir) => {
+            if !dir.is_empty() && dir != "." {
+                std.sys.Fs.make_dir_all(dir)?
+            }
+        },
+        .Err(std.NotFound {}) => (),
+    }
+    let jsonl: str = tia_core.to_jsonl(dag)
+    std.sys.write_text(path, jsonl)?
+}
+
+/// Load a persisted `SessionDag` from `path` if it exists and parses cleanly.
+pub fn load_session_dag(path: str) -> Option<tia_core.SessionDag> needs { std.sys.Fs } {
+    let exists: bool = std.sys.Fs.exists(path) ?? false
+    if !exists {
+        return .None
+    }
+    let text_opt: Option<str> = try {
+        .Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+    let .Some(text) = text_opt else {
+        return .None
+    }
+    if text.trim().is_empty() {
+        return .None
+    }
+    match try tia_core.from_jsonl(text) {
+        .Ok(dag) => .Some(dag),
+        .Err(_) => .None,
+    }
+}
+
+/// Return sorted branch names, defaulting to `["main"]` for an empty DAG.
+pub fn dag_branch_list(dag: tia_core.SessionDag) -> Vec<str> {
+    let names: Vec<str> = tia_core.branch_names(dag)
+    if names.is_empty() {
+        ["main"]
+    } else {
+        names
+    }
+}
+
+/// Project the active lineage of `dag` into Cyber-Neon `TimelineItem` cards.
+pub fn timeline_items_from_dag(dag: tia_core.SessionDag) -> Vec<tia_tui.TimelineItem> {
+    let out: Vec<tia_tui.TimelineItem> = Vec.new<tia_tui.TimelineItem>()
+    let lineage = tia_core.active_lineage(dag)
+    for node in lineage {
+        match node.message.role {
+            .User => {
+                out.push(tia_tui.TimelineItem {
+                    kind: "user",
+                    title: "User · ${node.branch_tag}",
+                    body: tia_core.message_plain_text(node.message),
+                    badge: "USER",
+                    is_error: false,
+                    diff_lines: Vec.new<str>(),
+                })
+            },
+            .Assistant => {
+                let text: str = tia_core.message_plain_text(node.message)
+                if !text.is_empty() {
+                    out.push(tia_tui.TimelineItem {
+                        kind: "assistant",
+                        title: "Assistant · turn ${node.turn_index}",
+                        body: text,
+                        badge: "DONE",
+                        is_error: false,
+                        diff_lines: Vec.new<str>(),
+                    })
+                }
+            },
+            .Tool => {
+                for p in node.message.parts {
+                    match p {
+                        .ToolOutput { result } => {
+                            let diff_lines: Vec<str> = Vec.new<str>()
+                            let kind: str = "tool"
+                            let badge: str = if result.is_error { "ERR" } else { "TOOL" }
+                            let body: str = result.output.clone()
+                            if result.tool_name == "edit" && !result.is_error && result.output.contains("@@") {
+                                kind = "diff"
+                                badge = "DIFF"
+                                let lines = result.output.lines()
+                                let lim: u64 = if lines.len() > 20u64 { 20u64 } else { lines.len() }
+                                for k in 0..lim {
+                                    diff_lines.push(lines[k].clone())
+                                }
+                                body = "atomic patch (${lines.len()} diff lines)"
+                            } else if body.len() > 260u64 {
+                                let cut: u64 = body.floor_char_boundary(260u64)
+                                body = "${body[0..cut]}…"
+                            }
+                            out.push(tia_tui.TimelineItem {
+                                kind: kind,
+                                title: "${result.tool_name} · ${result.call_id}",
+                                body: body,
+                                badge: badge,
+                                is_error: result.is_error,
+                                diff_lines: move diff_lines,
+                            })
+                        },
+                        _ => (),
+                    }
+                }
+            },
+            .System => (),
+        }
+    }
+    out
+}
+
+/// Extract recent user prompts from `dag` to seed composer Up/Down history on resume.
+pub fn user_history_from_dag(dag: tia_core.SessionDag) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    let lineage = tia_core.active_lineage(dag)
+    for node in lineage {
+        if node.message.role == tia_core.Role.User {
+            let txt: str = tia_core.message_plain_text(node.message).trim().clone()
+            if !txt.is_empty() {
+                out.push(txt)
+            }
+        }
+    }
+    out
+}

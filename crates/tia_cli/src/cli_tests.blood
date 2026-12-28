@@ -297,3 +297,27 @@ test "--demo TUI spring-animated snapshot renders header, diff, drawer, and foot
     assert snap.contains("Ctrl+K Palette")
     assert snap.contains("q Quit")
 }
+
+test "SessionDag JSONL auto-save, resume, branch switch, and TUI hydration under MemFs" {
+    provide { std.sys.MemFs } {
+        let path: str = ".tia/sessions/test_resume.jsonl"
+        let dag: tia_core.SessionDag = tia_core.SessionDag.new()
+        let _ = tia_core.append(mut dag, tia_core.message_text(.User, "first prompt", false), 1u64)
+        let _ = tia_core.append(mut dag, tia_core.message_text(.Assistant, "first reply", false), 1u64)
+        tia_core.create_branch(mut dag, "feat/composer")?
+        let _ = tia_core.append(mut dag, tia_core.message_text(.User, "second prompt on branch", false), 2u64)
+        save_session_dag(path, dag)?
+
+        let loaded_opt: Option<tia_core.SessionDag> = load_session_dag(path)
+        assert loaded_opt is .Some(_)
+        let .Some(loaded) = loaded_opt else { assert false; return }
+        assert loaded.active_branch == "feat/composer"
+        assert loaded.nodes.len() == 3u64
+        let items = timeline_items_from_dag(loaded)
+        assert items.len() == 3u64
+        let hist = user_history_from_dag(loaded)
+        assert hist.len() == 2u64
+        assert hist[0] == "first prompt"
+        assert hist[1] == "second prompt on branch"
+    }
+}

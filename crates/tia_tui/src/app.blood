@@ -17,6 +17,10 @@ pub enum TuiMsg {
     SwitchBranch { idx: u64 },
     SelectItem { idx: u64 },
     PickPaletteItem { idx: u64 },
+    FocusInput,
+    PickSlash { idx: u64 },
+    SubmitPrompt { text: str },
+    SessionSync { active_branch: str, branches: Vec<str>, items: Vec<TimelineItem>, replace_items: bool, toast: str, session_path: str },
     StreamStart { prompt: str },
     StreamTextDelta { delta: str, tok_per_sec: f32 },
     StreamThinkingDelta { delta: str },
@@ -44,6 +48,15 @@ pub struct TuiState {
     pub palette_open: bool,
     pub toast_text: str,
     pub input_preview: str,
+    pub input: tui.TextInputState,
+    pub input_focused: bool,
+    pub history: Vec<str>,
+    pub history_cursor: Option<u64>,
+    pub history_draft: str,
+    pub slash_commands: Vec<SlashSuggestion>,
+    pub slash_selected: u64,
+    pub pending_submits: Vec<str>,
+    pub session_path: str,
     pub plugin_count: u64,
     pub active_tools: u64,
     pub context_ratio: f32,
@@ -116,7 +129,16 @@ pub fn TuiState.new(model_name: str) -> TuiState {
         drawer_open: false,
         palette_open: false,
         toast_text: "",
-        input_preview: "Ask TIA to patch, inspect, or orchestrate…",
+        input_preview: "Ask TIA to patch, inspect, or type / for commands…",
+        input: tui.TextInputState.single_line(),
+        input_focused: false,
+        history: Vec.new<str>(),
+        history_cursor: .None,
+        history_draft: "",
+        slash_commands: builtin_slash_suggestions(),
+        slash_selected: 0u64,
+        pending_submits: Vec.new<str>(),
+        session_path: ".tia/sessions/latest.jsonl",
         plugin_count: 0u64,
         active_tools: 0u64,
         context_ratio: 0.0,
@@ -148,6 +170,10 @@ priv fn msg_switch_branch(idx: u64) -> TuiMsg {
 
 priv fn msg_pick_palette(idx: u64) -> TuiMsg {
     TuiMsg.PickPaletteItem { idx }
+}
+
+priv fn msg_pick_slash(idx: u64) -> TuiMsg {
+    TuiMsg.PickSlash { idx }
 }
 
 priv fn estimate_timeline_rows(s: TuiState) -> f32 {
@@ -182,22 +208,31 @@ priv fn sync_tail_scroll(mut s: TuiState) {
     }
 }
 
-/// Construct a live SSE-ready Cyber-Neon TUI state for `model_name` and `prompt`.
+/// Construct a live SSE-ready Cyber-Neon TUI state for `model_name` and optional initial `prompt`.
 pub fn TuiState.live(model_name: str, prompt: str) -> TuiState {
     let s: TuiState = TuiState.new(model_name)
-    s.phase_label = "CONNECTING"
-    s.input_preview = prompt.clone()
-    s.toast_text = "SSE stream connecting…"
-    tia_motion.trigger_toast(mut s.motion)
-    tia_motion.set_context_ratio(mut s.motion, 0.08)
-    s.items.push(TimelineItem {
-        kind: "user",
-        title: "User · live SSE",
-        body: prompt.clone(),
-        badge: "USER",
-        is_error: false,
-        diff_lines: Vec.new<str>(),
-    })
+    s.input_focused = true
+    s.input_preview = "Type a prompt or /branch, /checkout, /tools, /session…"
+    if prompt.is_empty() {
+        s.phase_label = "IDLE"
+        s.toast_text = "Ready · type a prompt or / for commands"
+        tia_motion.trigger_toast(mut s.motion)
+        tia_motion.set_context_ratio(mut s.motion, 0.05)
+    } else {
+        s.phase_label = "CONNECTING"
+        s.toast_text = "SSE stream connecting…"
+        tia_motion.trigger_toast(mut s.motion)
+        tia_motion.set_context_ratio(mut s.motion, 0.08)
+        s.history.push(prompt.clone())
+        s.items.push(TimelineItem {
+            kind: "user",
+            title: "User · live SSE",
+            body: prompt.clone(),
+            badge: "USER",
+            is_error: false,
+            diff_lines: Vec.new<str>(),
+        })
+    }
     s
 }
 
@@ -287,6 +322,15 @@ pub fn TuiState.demo() -> TuiState {
         palette_open: false,
         toast_text: "Plugin sandbox verified · 0 escapes",
         input_preview: "Patch engine updated · 3 hunks applied",
+        input: tui.TextInputState.single_line().with_text("Patch engine updated · 3 hunks applied"),
+        input_focused: false,
+        history: ["Refactor patch engine to support atomic multi-hunk diffs"],
+        history_cursor: .None,
+        history_draft: "",
+        slash_commands: builtin_slash_suggestions(),
+        slash_selected: 0u64,
+        pending_submits: Vec.new<str>(),
+        session_path: ".tia/sessions/demo.jsonl",
         plugin_count: 2u64,
         active_tools: 3u64,
         context_ratio: 0.42,
@@ -323,7 +367,7 @@ pub fn TuiState.demo() -> TuiState {
 }
 
 /// Pure projection of `TuiState` onto the retained `View<TuiMsg>`.
-pub fn draw(s: TuiState, mut v: tui.View<TuiMsg>) {
+pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
     let spinner: str = tia_motion.spinner_frame(tia_motion.SpinnerTheme.Orbital, s.motion.elapsed_s)
     let shimmer: f32 = tia_motion.neon_shimmer_phase(s.motion.elapsed_s, 0.35)
     let tok_rate: str = tia_motion.format_rate(s.tok_counter)
@@ -382,10 +426,19 @@ pub fn draw(s: TuiState, mut v: tui.View<TuiMsg>) {
         }
         draw_footer(
             mut v,
-            s.input_preview,
-            s.toast_text,
-            s.motion.toast_slide.x,
-            active_anim,
+            mut s.input,
+            s.slash_commands.view_of(),
+            FooterProps {
+                toast_text: s.toast_text.clone(),
+                toast_progress: s.motion.toast_slide.x,
+                active_animations: active_anim,
+                input_focused: s.input_focused,
+                slash_selected: s.slash_selected,
+                history_count: s.history.len(),
+                placeholder: s.input_preview.clone(),
+            },
+            TuiMsg.FocusInput,
+            msg_pick_slash,
         )
         let pheight: u64 = tia_motion.palette_height(s.motion, 14u64)
         if s.palette_open || pheight > 0 {
@@ -509,13 +562,104 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
         }
         .SwitchBranch { idx } => {
             if s.branches.get_cloned(idx) is .Some(name) {
-                s.active_branch = name
+                s.active_branch = name.clone()
                 s.toast_text = "Switched to ${s.active_branch}"
                 tia_motion.trigger_toast(mut s.motion)
+                s.pending_submits.push("/checkout $name")
                 tui.Action.Redraw
             } else {
                 tui.Action.None
             }
+        }
+        .FocusInput => {
+            s.input_focused = true
+            tui.Action.Redraw
+        }
+        .PickSlash { idx } => {
+            let cur: str = s.input.text()
+            let matches: Vec<u64> = filter_slash_suggestions(s.slash_commands.view_of(), cur)
+            if matches.get_cloned(idx) is .Some(si) {
+                if s.slash_commands.get_cloned(si) is .Some(cmd) {
+                    if cmd.needs_arg {
+                        s.input.set_text("${cmd.name} ")
+                        s.slash_selected = 0u64
+                        s.input_focused = true
+                        return tui.Action.Redraw
+                    } else {
+                        s.input.clear()
+                        s.slash_selected = 0u64
+                        return update(mut s, TuiMsg.SubmitPrompt { text: cmd.name })
+                    }
+                }
+            }
+            tui.Action.Redraw
+        }
+        .SubmitPrompt { text } => {
+            let trimmed: str = text.trim().clone()
+            if trimmed.is_empty() {
+                return tui.Action.None
+            }
+            if s.history.is_empty() || s.history[s.history.len() - 1u64] != trimmed {
+                s.history.push(trimmed.clone())
+            }
+            s.history_cursor = .None
+            s.history_draft = ""
+            s.slash_selected = 0u64
+            if trimmed == "/clear" {
+                s.selection = TextSelection.none()
+                s.selected_item = .None
+                s.toast_text = "Selection cleared"
+                tia_motion.trigger_toast(mut s.motion)
+                return tui.Action.Redraw
+            }
+            if trimmed == "/quit" {
+                s.pending_submits.push(trimmed)
+                return tui.Action.Quit
+            }
+            if !trimmed.starts_with("/") {
+                s.phase_label = "CONNECTING"
+                s.stream_rendered = ""
+                s.stream_thinking = ""
+                s.stream_done = false
+                s.follow_tail = true
+                s.items.push(TimelineItem {
+                    kind: "user",
+                    title: "User · ${s.active_branch}",
+                    body: trimmed.clone(),
+                    badge: "USER",
+                    is_error: false,
+                    diff_lines: Vec.new<str>(),
+                })
+                sync_tail_scroll(mut s)
+            }
+            s.toast_text = "Queued: $trimmed"
+            tia_motion.trigger_toast(mut s.motion)
+            s.pending_submits.push(trimmed)
+            tui.Action.Redraw
+        }
+        .SessionSync { active_branch, branches, items, replace_items, toast, session_path } => {
+            s.active_branch = active_branch.clone()
+            s.branches = branches.clone()
+            if !session_path.is_empty() {
+                s.session_path = session_path.clone()
+            }
+            if replace_items {
+                s.items = items.clone()
+                s.stream_rendered = ""
+                s.stream_done = false
+                s.selection = TextSelection.none()
+                s.selected_item = .None
+            } else {
+                for it in items {
+                    s.items.push(it.clone())
+                }
+            }
+            if !toast.is_empty() {
+                s.toast_text = toast.clone()
+                tia_motion.trigger_toast(mut s.motion)
+            }
+            sync_tail_scroll(mut s)
+            tui.Action.Redraw
         }
         .SelectItem { idx } => {
             if s.items.get_cloned(idx) is .Some(item) {
@@ -715,6 +859,61 @@ priv fn commit_clipboard_copy(mut s: TuiState, text: str) {
     tia_motion.trigger_toast(mut s.motion)
 }
 
+priv fn history_step_prev(mut s: TuiState) {
+    let n: u64 = s.history.len()
+    if n == 0u64 {
+        return
+    }
+    match s.history_cursor {
+        .None => {
+            s.history_draft = s.input.text()
+            let idx: u64 = n - 1u64
+            s.history_cursor = .Some(idx)
+            s.input.set_text(s.history[idx].clone())
+        },
+        .Some(cur) => {
+            let next: u64 = if cur > 0u64 { cur - 1u64 } else { 0u64 }
+            s.history_cursor = .Some(next)
+            s.input.set_text(s.history[next].clone())
+        },
+    }
+}
+
+priv fn history_step_next(mut s: TuiState) {
+    let n: u64 = s.history.len()
+    match s.history_cursor {
+        .None => (),
+        .Some(cur) => {
+            if cur + 1u64 >= n {
+                s.history_cursor = .None
+                s.input.set_text(s.history_draft.clone())
+            } else {
+                let next: u64 = cur + 1u64
+                s.history_cursor = .Some(next)
+                s.input.set_text(s.history[next].clone())
+            }
+        },
+    }
+}
+
+priv fn complete_selected_slash(mut s: TuiState) -> bool {
+    let cur: str = s.input.text()
+    let matches: Vec<u64> = filter_slash_suggestions(s.slash_commands.view_of(), cur)
+    if matches.is_empty() {
+        return false
+    }
+    let idx: u64 = if s.slash_selected >= matches.len() { 0u64 } else { s.slash_selected }
+    if matches.get_cloned(idx) is .Some(si) {
+        if s.slash_commands.get_cloned(si) is .Some(cmd) {
+            let completed: str = if cmd.needs_arg { "${cmd.name} " } else { cmd.name.clone() }
+            s.input.set_text(move completed)
+            s.slash_selected = 0u64
+            return true
+        }
+    }
+    false
+}
+
 /// Route a decoded terminal key, resize, or mouse event to state updates.
 pub fn on_key(mut s: TuiState, ev: terminal.Event) -> tui.Action {
     match ev {
@@ -887,6 +1086,113 @@ pub fn on_key(mut s: TuiState, ev: terminal.Event) -> tui.Action {
         }
         _ => (),
     }
+    // Global chords always active regardless of composer focus
+    if tui.matches_chord(tui.chord('k', terminal.MOD_CTRL), ev) {
+        return update(mut s, TuiMsg.TogglePalette)
+    }
+    if tui.matches_chord(tui.chord('b', terminal.MOD_CTRL), ev) {
+        return update(mut s, TuiMsg.ToggleDrawer)
+    }
+    if tui.matches_chord(tui.chord('t', terminal.MOD_CTRL), ev) {
+        return update(mut s, TuiMsg.TriggerDemoStep)
+    }
+    if tui.matches_chord(tui.chord('c', terminal.MOD_CTRL), ev) {
+        return tui.Action.Quit
+    }
+
+    // Active prompt composer mode: real TextInputState + Up/Down history + /slash autocomplete
+    if s.input_focused && !s.palette_open {
+        if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
+            s.input_focused = false
+            s.toast_text = "Browse mode · j/k Scroll · i Type · q Quit"
+            tia_motion.trigger_toast(mut s.motion)
+            return tui.Action.Redraw
+        }
+        let cur_text: str = s.input.text()
+        let slash_matches: Vec<u64> = filter_slash_suggestions(s.slash_commands.view_of(), cur_text)
+        let has_slash: bool = !slash_matches.is_empty()
+        if has_slash && tui.matches_chord(tui.chord(terminal.KEY_TAB, 0), ev) {
+            let _ = complete_selected_slash(mut s)
+            return tui.Action.Redraw
+        }
+        if tui.matches_chord(tui.chord(terminal.KEY_UP, 0), ev) {
+            if has_slash {
+                let shown: u64 = if slash_matches.len() > 5u64 { 5u64 } else { slash_matches.len() }
+                s.slash_selected = if s.slash_selected == 0u64 { shown - 1u64 } else { s.slash_selected - 1u64 }
+            } else {
+                history_step_prev(mut s)
+            }
+            return tui.Action.Redraw
+        }
+        if tui.matches_chord(tui.chord(terminal.KEY_DOWN, 0), ev) {
+            if has_slash {
+                let shown: u64 = if slash_matches.len() > 5u64 { 5u64 } else { slash_matches.len() }
+                s.slash_selected = (s.slash_selected + 1u64) % shown
+            } else {
+                history_step_next(mut s)
+            }
+            return tui.Action.Redraw
+        }
+        if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0), ev) {
+            if has_slash {
+                let idx: u64 = if s.slash_selected >= slash_matches.len() { 0u64 } else { s.slash_selected }
+                if slash_matches.get_cloned(idx) is .Some(si) {
+                    if s.slash_commands.get_cloned(si) is .Some(cmd) {
+                        if cmd.needs_arg && cur_text.trim() != cmd.name {
+                            s.input.set_text("${cmd.name} ")
+                            s.slash_selected = 0u64
+                            return tui.Action.Redraw
+                        }
+                        if !cmd.needs_arg && cur_text.trim() != cmd.name {
+                            s.input.clear()
+                            return update(mut s, TuiMsg.SubmitPrompt { text: cmd.name })
+                        }
+                    }
+                }
+            }
+            let submitted: str = s.input.text()
+            s.input.clear()
+            return update(mut s, TuiMsg.SubmitPrompt { text: submitted })
+        }
+        match ev {
+            .Key { code, mods, kind, .. } => {
+                if kind == terminal.KEY_RELEASE {
+                    return tui.Action.None
+                }
+                let act: tui.InputAction = s.input.handle_key(tui.KeyEvent { code, mods, kind })
+                match act {
+                    .Changed => {
+                        s.slash_selected = 0u64
+                        return tui.Action.Redraw
+                    },
+                    .Submit => {
+                        let submitted: str = s.input.text()
+                        s.input.clear()
+                        return update(mut s, TuiMsg.SubmitPrompt { text: submitted })
+                    },
+                    .Cancel => {
+                        s.input_focused = false
+                        return tui.Action.Redraw
+                    },
+                    .None => return tui.Action.None,
+                }
+            }
+            _ => return tui.Action.None,
+        }
+    }
+
+    if !s.palette_open {
+        if tui.matches_chord(tui.chord('i', 0), ev) {
+            s.input_focused = true
+            return tui.Action.Redraw
+        }
+        if tui.matches_chord(tui.chord('/', 0), ev) {
+            s.input_focused = true
+            s.input.set_text("/")
+            s.slash_selected = 0u64
+            return tui.Action.Redraw
+        }
+    }
     if tui.matches_chord(tui.chord('y', 0), ev) {
         if s.selection.active {
             let copied: str = extract_selected_text(s.items.view_of(), s.stream_rendered, s.selection)
@@ -903,15 +1209,6 @@ pub fn on_key(mut s: TuiState, ev: terminal.Event) -> tui.Action {
     }
     if tui.matches_chord(tui.chord('q', 0), ev) {
         return tui.Action.Quit
-    }
-    if tui.matches_chord(tui.chord('k', terminal.MOD_CTRL), ev) {
-        return update(mut s, TuiMsg.TogglePalette)
-    }
-    if tui.matches_chord(tui.chord('b', terminal.MOD_CTRL), ev) {
-        return update(mut s, TuiMsg.ToggleDrawer)
-    }
-    if tui.matches_chord(tui.chord('t', terminal.MOD_CTRL), ev) {
-        return update(mut s, TuiMsg.TriggerDemoStep)
     }
     if tui.matches_chord(tui.chord('b', 0), ev) {
         return update(mut s, TuiMsg.ToggleDrawer)
@@ -958,11 +1255,28 @@ pub fn on_key(mut s: TuiState, ev: terminal.Event) -> tui.Action {
     tui.Action.None
 }
 
-/// Run the interactive Cyber-Neon TUI wired to an external async `inbox` + `wake` channel
-/// (used for live SSE token streaming + 60fps `StreamPacer` motion ticks + OSC 52 copy).
-pub fn run_interactive_with_channel(
+priv fn flush_side_effects(mut s: TuiState, prompt_tx: std.sync.Channel<str>) needs { std.sys.Stdio } {
+    if !s.pending_osc52.is_empty() {
+        let seq: str = std.mem.take(mut s.pending_osc52)
+        match try std.sys.Stdio.write_out(seq) {
+            .Ok(_) => (),
+            .Err(_) => (),
+        }
+    }
+    if !s.pending_submits.is_empty() {
+        let batch: Vec<str> = std.mem.take(mut s.pending_submits)
+        for item in batch {
+            let _ = prompt_tx.send(item.clone())
+        }
+    }
+}
+
+/// Run the interactive Cyber-Neon TUI wired to bidirectional async channels:
+/// `inbox` (incoming SSE/motion/session events) and `prompt_tx` (outgoing user prompts & slash cmds).
+pub fn run_interactive_session(
     mut state: TuiState,
     inbox: std.sync.Channel<TuiMsg>,
+    prompt_tx: std.sync.Channel<str>,
     wake: terminal.WakeChannel,
 ) -> u8 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env, std.sys.Stdio } {
     let config: tui.RunConfig = tui.RunConfig {
@@ -985,22 +1299,48 @@ pub fn run_interactive_with_channel(
         { mut s, mut v =>
             if v.cols > 0u16 { s.viewport_cols = v.cols.to_u32() }
             if v.rows > 0u16 { s.viewport_rows = v.rows.to_u32() }
-            draw(s, mut v)
+            draw(mut s, mut v)
         },
-        { mut s, move msg => update(mut s, msg) },
-        { mut s, ev, _ =>
-            let act: tui.Action = on_key(mut s, ev)
-            if !s.pending_osc52.is_empty() {
-                let seq: str = std.mem.take(mut s.pending_osc52)
-                match try std.sys.Stdio.write_out(seq) {
-                    .Ok(_) => (),
-                    .Err(_) => (),
-                }
-            }
+        { mut s, move msg =>
+            let act: tui.Action = update(mut s, msg)
+            flush_side_effects(mut s, prompt_tx)
             act
+        },
+        { mut s, ev, rx =>
+            match ev {
+                .Paste { span } => {
+                    if s.input_focused && !s.palette_open {
+                        let start: u64 = span.off.to_u64()
+                        let end: u64 = start + span.len.to_u64()
+                        if end <= rx.len() {
+                            if (try std.text.from_utf8_slice(rx[start..end])) is .Ok(pasted) {
+                                let _ = s.input.paste(pasted)
+                                return tui.Action.Redraw
+                            }
+                        }
+                    }
+                    tui.Action.None
+                },
+                _ => {
+                    let act: tui.Action = on_key(mut s, ev)
+                    flush_side_effects(mut s, prompt_tx)
+                    act
+                },
+            }
         },
     )
     if status == 0 { 0 } else { 1 }
+}
+
+/// Run the interactive Cyber-Neon TUI wired to an external async `inbox` + `wake` channel.
+pub fn run_interactive_with_channel(
+    mut state: TuiState,
+    inbox: std.sync.Channel<TuiMsg>,
+    wake: terminal.WakeChannel,
+) -> u8 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env, std.sys.Stdio } {
+    let prompt_tx: std.sync.Channel<str> = std.sync.Channel.new<str>(16u64)
+    defer std.sync.Channel.release(prompt_tx)
+    run_interactive_session(mut state, inbox, prompt_tx, wake)
 }
 
 /// Run the interactive Cyber-Neon TUI on the host terminal.
@@ -1013,8 +1353,8 @@ pub fn run_interactive(mut state: TuiState) -> u8 needs { terminal.HostSys, term
 }
 
 /// Render a crisp headless text frame of `state` at `cols x rows`.
-pub fn render_snapshot(state: TuiState, cols: u16, rows: u16) -> str {
+pub fn render_snapshot(mut state: TuiState, cols: u16, rows: u16) -> str {
     let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(cols, rows)
-    app.draw { mut v => draw(state, mut v) }
+    app.draw { mut v => draw(mut state, mut v) }
     app.text()
 }

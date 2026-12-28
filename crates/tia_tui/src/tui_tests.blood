@@ -7,7 +7,7 @@ namespace tia_tui
 test "demo renders Neon header, model name, diff lines, and key hints at 100x30" {
     let state: TuiState = TuiState.demo()
     let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 30u16)
-    app.draw { mut v => draw(state, mut v) }
+    app.draw { mut v => draw(mut state, mut v) }
     let txt: str = app.text()
     assert txt.contains("TIA")
     assert txt.contains("tia-sonnet-4.5")
@@ -22,7 +22,7 @@ test "demo renders Neon header, model name, diff lines, and key hints at 100x30"
 test "drawer spring opens and renders branch list after 20 ticks" {
     let state: TuiState = TuiState.demo()
     let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 30u16)
-    app.draw { mut v => draw(state, mut v) }
+    app.draw { mut v => draw(mut state, mut v) }
     assert !app.contains("BRANCHES")
 
     let _ = update(mut state, TuiMsg.ToggleDrawer)
@@ -30,7 +30,7 @@ test "drawer spring opens and renders branch list after 20 ticks" {
         let _ = update(mut state, TuiMsg.Tick { dt_ms: 16u64 })
     }
     assert tia_motion.drawer_cols(state.motion) >= 4
-    app.draw { mut v => draw(state, mut v) }
+    app.draw { mut v => draw(mut state, mut v) }
     assert app.contains("BRANCHES")
     assert app.contains("feat/neon-tui")
     assert app.contains("plugins: 2")
@@ -39,7 +39,7 @@ test "drawer spring opens and renders branch list after 20 ticks" {
 test "command palette overlay pops open and renders fuzzy-matched commands" {
     let state: TuiState = TuiState.demo()
     let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 30u16)
-    app.draw { mut v => draw(state, mut v) }
+    app.draw { mut v => draw(mut state, mut v) }
     assert !app.contains("Command Palette")
 
     let _ = update(mut state, TuiMsg.TogglePalette)
@@ -50,7 +50,7 @@ test "command palette overlay pops open and renders fuzzy-matched commands" {
     let _ = update(mut state, TuiMsg.NextPaletteItem)
     let _ = update(mut state, TuiMsg.PrevPaletteItem)
     assert tia_motion.palette_height(state.motion, 14u64) > 0
-    app.draw { mut v => draw(state, mut v) }
+    app.draw { mut v => draw(mut state, mut v) }
     assert app.contains("Command Palette")
     assert app.contains("Switch Branch")
     assert app.contains("Move the session head to another branch")
@@ -59,7 +59,7 @@ test "command palette overlay pops open and renders fuzzy-matched commands" {
 test "StreamPacer drains progressively through Tick into rendered frames" {
     let state: TuiState = TuiState.demo()
     let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 30u16)
-    app.draw { mut v => draw(state, mut v) }
+    app.draw { mut v => draw(mut state, mut v) }
     assert !app.contains("Streaming patch verification")
 
     for i in 0..5 {
@@ -67,7 +67,7 @@ test "StreamPacer drains progressively through Tick into rendered frames" {
     }
     let n1: u64 = state.stream_rendered.len()
     assert n1 > 0
-    app.draw { mut v => draw(state, mut v) }
+    app.draw { mut v => draw(mut state, mut v) }
     assert app.contains(state.stream_rendered)
 
     for i in 0..30 {
@@ -75,7 +75,7 @@ test "StreamPacer drains progressively through Tick into rendered frames" {
     }
     let n2: u64 = state.stream_rendered.len()
     assert n2 > n1
-    app.draw { mut v => draw(state, mut v) }
+    app.draw { mut v => draw(mut state, mut v) }
     assert app.contains("Streaming patch verification complete")
 }
 
@@ -107,7 +107,7 @@ test "live SSE messages pace smoothly through StreamPacer and commit on StreamCo
     let _ = update(mut state, TuiMsg.StreamTextDelta { delta: "Closed-form springs ", tok_per_sec: 165.0 })
     let _ = update(mut state, TuiMsg.StreamTextDelta { delta: "preserve velocity on retarget.", tok_per_sec: 192.0 })
     let _ = update(mut state, TuiMsg.Tick { dt_ms: 16u64 })
-    app.draw { mut v => draw(state, mut v) }
+    app.draw { mut v => draw(mut state, mut v) }
     assert app.contains("STREAMING")
     assert !state.stream_rendered.is_empty()
 
@@ -120,7 +120,7 @@ test "live SSE messages pace smoothly through StreamPacer and commit on StreamCo
     for i in 0..60 {
         let _ = update(mut state, TuiMsg.Tick { dt_ms: 16u64 })
     }
-    app.draw { mut v => draw(state, mut v) }
+    app.draw { mut v => draw(mut state, mut v) }
     assert app.contains("SETTLED")
     assert app.contains("DONE")
     assert app.contains("Closed-form springs preserve velocity on retarget.")
@@ -159,7 +159,7 @@ test "tool wave cards, diff reveal, and spring scroll work smoothly" {
     assert tia_motion.scroll_row(state.motion) >= 5u32
 
     let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 28u16)
-    app.draw { mut v => draw(state, mut v) }
+    app.draw { mut v => draw(mut state, mut v) }
     assert app.contains("DIFF")
 }
 
@@ -225,7 +225,7 @@ test "mouse wheel scrolls smoothly and clicking cards or branches selects them" 
     let _ = on_key(mut state, release_card)
     assert state.selected_item is .Some(_)
     let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 28u16)
-    app.draw { mut v => draw(state, mut v) }
+    app.draw { mut v => draw(mut state, mut v) }
     assert app.contains("Selected #")
 
     // Click branch drawer row switches active branch
@@ -233,7 +233,7 @@ test "mouse wheel scrolls smoothly and clicking cards or branches selects them" 
     for i in 0..25 {
         let _ = update(mut state, TuiMsg.Tick { dt_ms: 16u64 })
     }
-    app.draw { mut v => draw(state, mut v) }
+    app.draw { mut v => draw(mut state, mut v) }
     // Drawer is anchored on the right (cols ~66..99); row 0="BRANCHES", row 1="○ main", row 3="○ fix/spring-retarget"
     if app.click(80u16, 1u16) is .Some(mi) {
         let _ = update(mut state, app.rt.view.msgs[mi.to_u64()])
@@ -317,7 +317,7 @@ test "scrollbar thumb drag scrolls smoothly and drag-select copies highlighted t
     let _ = on_key(mut state, sel_drag)
     assert state.selection.active
     let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 28u16)
-    app.draw { mut v => draw(state, mut v) }
+    app.draw { mut v => draw(mut state, mut v) }
     assert app.contains("Refactor patch engine")
 
     let _ = on_key(mut state, sel_rel)
@@ -377,6 +377,44 @@ test "double-click selects whole word and Shift+click extends selection with OSC
 
     // Render frame to confirm highlighted span draws cleanly
     let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 28u16)
-    app.draw { mut v => draw(state, mut v) }
+    app.draw { mut v => draw(mut state, mut v) }
     assert app.contains("OSC 52")
+}
+
+test "prompt composer supports typing, history Up/Down, and /slash autocomplete" {
+    let state: TuiState = TuiState.live("deepseek-v4p1-flash", "")
+    assert state.input_focused
+
+    // Type "hi" and submit via Enter
+    let _ = on_key(mut state, terminal.Event.Key { code: 'h', mods: 0u8, kind: terminal.KEY_PRESS })
+    let _ = on_key(mut state, terminal.Event.Key { code: 'i', mods: 0u8, kind: terminal.KEY_PRESS })
+    assert state.input.text() == "hi"
+    let _ = on_key(mut state, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS })
+    assert state.input.text() == ""
+    assert state.pending_submits.len() == 1u64
+    assert state.pending_submits[0] == "hi"
+    assert state.history.len() == 1u64
+
+    // Type draft "dr", press Up to recall "hi", press Down to restore draft "dr"
+    let _ = on_key(mut state, terminal.Event.Key { code: 'd', mods: 0u8, kind: terminal.KEY_PRESS })
+    let _ = on_key(mut state, terminal.Event.Key { code: 'r', mods: 0u8, kind: terminal.KEY_PRESS })
+    let _ = on_key(mut state, terminal.Event.Key { code: terminal.KEY_UP, mods: 0u8, kind: terminal.KEY_PRESS })
+    assert state.input.text() == "hi"
+    let _ = on_key(mut state, terminal.Event.Key { code: terminal.KEY_DOWN, mods: 0u8, kind: terminal.KEY_PRESS })
+    assert state.input.text() == "dr"
+
+    // Slash autocomplete: type "/br", confirm popup shows "/branch <name>", press Tab -> "/branch "
+    state.input.set_text("/br")
+    let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 28u16)
+    app.draw { mut v => draw(mut state, mut v) }
+    assert app.contains("/branch <name>")
+    let _ = on_key(mut state, terminal.Event.Key { code: terminal.KEY_TAB, mods: 0u8, kind: terminal.KEY_PRESS })
+    assert state.input.text() == "/branch "
+
+    // Esc switches to browse mode; '/' re-enters composer with slash popup open
+    let _ = on_key(mut state, terminal.Event.Key { code: terminal.KEY_ESCAPE, mods: 0u8, kind: terminal.KEY_PRESS })
+    assert !state.input_focused
+    let _ = on_key(mut state, terminal.Event.Key { code: '/', mods: 0u8, kind: terminal.KEY_PRESS })
+    assert state.input_focused
+    assert state.input.text() == "/"
 }

@@ -5,6 +5,7 @@ namespace tia_tui
 // ============================================================================
 
 /// One rendered conversation / tool / diff card in the timeline stream.
+@derive(Eq, Show)
 pub struct TimelineItem {
     pub kind: str,
     pub title: str,
@@ -19,6 +20,102 @@ pub struct CommandEntry {
     pub name: str,
     pub description: str,
     pub shortcut: str,
+}
+
+/// Interactive slash-command suggestion rendered above the prompt composer.
+@derive(Eq, Show)
+pub struct SlashSuggestion {
+    pub name: str,
+    pub usage: str,
+    pub description: str,
+    pub needs_arg: bool,
+}
+
+pub fn builtin_slash_suggestions() -> Vec<SlashSuggestion> {
+    let out: Vec<SlashSuggestion> = Vec.with_capacity<SlashSuggestion>(8u64)
+    out.push(SlashSuggestion {
+        name: "/branch",
+        usage: "/branch <name>",
+        description: "Fork current SessionDag head to a new branch",
+        needs_arg: true,
+    })
+    out.push(SlashSuggestion {
+        name: "/checkout",
+        usage: "/checkout <name>",
+        description: "Switch SessionDag branch and reload timeline",
+        needs_arg: true,
+    })
+    out.push(SlashSuggestion {
+        name: "/branches",
+        usage: "/branches",
+        description: "List all branches in the active session",
+        needs_arg: false,
+    })
+    out.push(SlashSuggestion {
+        name: "/tools",
+        usage: "/tools",
+        description: "List built-in and dynamic tools",
+        needs_arg: false,
+    })
+    out.push(SlashSuggestion {
+        name: "/session",
+        usage: "/session",
+        description: "Show session JSONL path, node count, and active branch",
+        needs_arg: false,
+    })
+    out.push(SlashSuggestion {
+        name: "/clear",
+        usage: "/clear",
+        description: "Clear active text selection and toast",
+        needs_arg: false,
+    })
+    out.push(SlashSuggestion {
+        name: "/quit",
+        usage: "/quit",
+        description: "Save SessionDag and exit TIA-Agent",
+        needs_arg: false,
+    })
+    out
+}
+
+/// Filter slash suggestions when the prompt composer starts with `/`.
+/// Returns matching indices into `all` (empty if input does not start with `/` or already has arguments).
+pub fn filter_slash_suggestions(all: [SlashSuggestion], input_text: str) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new<u64>()
+    let trimmed: str = input_text.trim()
+    if !trimmed.starts_with("/") {
+        return out
+    }
+    if trimmed.contains(" ") {
+        return out
+    }
+    let query: str = trimmed[1..trimmed.len()].clone()
+    if query.is_empty() {
+        for i in 0..all.len() {
+            out.push(i)
+        }
+        return out
+    }
+    let m: fuzzy.Matcher = fuzzy.Matcher.new(.Smart)
+    let scored: Vec<(u64, i64)> = Vec.new<(u64, i64)>()
+    for i in 0..all.len() {
+        let s: SlashSuggestion = all[i]
+        let name_no_slash: str = if s.name.starts_with("/") { s.name[1..s.name.len()].clone() } else { s.name.clone() }
+        if name_no_slash.starts_with(query) {
+            scored.push((i, 10000i64 - name_no_slash.len().to_i64()))
+        } else if m.score_only(query, name_no_slash) is .Some(sc) {
+            scored.push((i, sc))
+        } else if m.score_only(query, s.description) is .Some(sc) {
+            scored.push((i, sc - 500i64))
+        }
+    }
+    scored.sort_by { (a: (u64, i64), b: (u64, i64)) -> std.Ordering =>
+        if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal }
+    }
+    for pair in scored {
+        out.push(pair.0)
+    }
+    out
 }
 
 /// Filter command indices by fuzzy score against `query` (name or description).
@@ -733,14 +830,33 @@ pub fn draw_command_palette<Msg>(
     }
 }
 
-/// Draw the prompt bar, animated toast banner, and neon keybind hints.
+/// Properties for rendering the Cyber-Neon composer footer and slash autocomplete.
+pub struct FooterProps {
+    pub toast_text: str,
+    pub toast_progress: f32,
+    pub active_animations: bool,
+    pub input_focused: bool,
+    pub slash_selected: u64,
+    pub history_count: u64,
+    pub placeholder: str,
+}
+
+/// Draw the animated toast banner, slash autocomplete popup, real `tui.text_input`
+/// composer bar, and neon keybind hints.
 pub fn draw_footer<Msg>(
     mut v: tui.View<Msg>,
-    input_preview: str,
-    toast_text: str,
-    toast_progress: f32,
-    active_animations: bool,
+    mut input: tui.TextInputState,
+    slash_cmds: [SlashSuggestion],
+    props: FooterProps,
+    move on_focus_input: Msg,
+    on_pick_slash: fn(u64) -> Msg,
 ) {
+    let cur_text: str = input.text()
+    let slash_matches: Vec<u64> = if props.input_focused {
+        filter_slash_suggestions(slash_cmds, cur_text)
+    } else {
+        Vec.new<u64>()
+    }
     v.col_keyed(
         "neon_footer",
         tui.Box {
@@ -751,8 +867,8 @@ pub fn draw_footer<Msg>(
             gap: 0,
         },
     ) { mut v =>
-        if !toast_text.is_empty() && toast_progress > 0.05 {
-            let bar: str = tia_motion.progress_bar_glyphs(toast_progress, 6u64)
+        if !props.toast_text.is_empty() && props.toast_progress > 0.05 {
+            let bar: str = tia_motion.progress_bar_glyphs(props.toast_progress, 6u64)
             v.row_keyed(
                 "toast_banner",
                 tui.Box {
@@ -764,7 +880,7 @@ pub fn draw_footer<Msg>(
                 },
             ) { mut v =>
                 v.text(
-                    "✦ $toast_text",
+                    "✦ ${props.toast_text}",
                     tui.TextOptions {
                         foreground: neon_amber(),
                         background: bg_elevated(),
@@ -780,29 +896,100 @@ pub fn draw_footer<Msg>(
                 )
             }
         }
+        if !slash_matches.is_empty() {
+            let m: u64 = slash_matches.len()
+            let shown: u64 = if m > 5u64 { 5u64 } else { m }
+            let sel: u64 = if props.slash_selected >= shown { shown - 1u64 } else { props.slash_selected }
+            v.col_keyed(
+                "slash_popup",
+                tui.Box {
+                    width: .Fill,
+                    height: .Hug,
+                    background: bg_elevated(),
+                    border: .LeftThin,
+                    border_color: neon_magenta(),
+                    padding: .x(1),
+                    gap: 0,
+                },
+            ) { mut v =>
+                for r in 0..shown {
+                    let si: u64 = slash_matches[r]
+                    let cmd: SlashSuggestion = slash_cmds[si]
+                    let is_sel: bool = r == sel
+                    let fg: tui.Color = if is_sel { bg_obsidian() } else { neon_cyan() }
+                    let desc_fg: tui.Color = if is_sel { bg_obsidian() } else { ink_muted() }
+                    let bg: tui.Color = if is_sel { neon_cyan() } else { bg_elevated() }
+                    v.row_keyed(
+                        "slash_item_$r",
+                        tui.Box {
+                            width: .Fill,
+                            height: .fixed(1),
+                            gap: 1,
+                            background: bg,
+                            padding: .x(1),
+                        },
+                    ) { mut v =>
+                        v.text(
+                            cmd.usage,
+                            tui.TextOptions { foreground: fg, background: bg, bold: true },
+                        )
+                        v.text(
+                            cmd.description,
+                            tui.TextOptions { foreground: desc_fg, background: bg },
+                        )
+                    }
+                    v.on_click(on_pick_slash(r))
+                }
+            }
+        }
+        let bar_bg: tui.Color = if props.input_focused { bg_elevated() } else { bg_surface() }
+        let bar_border: tui.Border = if props.input_focused { .LeftThick } else { .LeftThin }
+        let bar_border_col: tui.Color = if props.input_focused { neon_cyan() } else { border_subtle() }
         v.row_keyed(
             "prompt_bar",
             tui.Box {
                 width: .Fill,
                 height: .fixed(1),
                 gap: 1,
-                background: bg_surface(),
+                background: bar_bg,
+                border: bar_border,
+                border_color: bar_border_col,
                 padding: .x(1),
             },
         ) { mut v =>
-            v.text("❯", tui.TextOptions { foreground: neon_cyan(), bold: true })
             v.text(
-                input_preview,
+                "❯",
                 tui.TextOptions {
-                    foreground: if input_preview.is_empty() { ink_muted() } else { ink_primary() },
+                    foreground: if props.input_focused { neon_cyan() } else { ink_muted() },
+                    background: bar_bg,
+                    bold: true,
                 },
             )
-            if active_animations {
-                v.text("·", tui.TextOptions { foreground: neon_emerald() })
+            tui.text_input(
+                mut v,
+                "composer_input",
+                mut input,
+                props.placeholder,
+                tui.TextInputOptions {
+                    foreground: ink_primary(),
+                    background: bar_bg,
+                    placeholder_color: ink_muted(),
+                    width: .Fill,
+                    height: .fixed(1),
+                },
+            )
+            if props.active_animations {
+                v.text("·", tui.TextOptions { foreground: neon_emerald(), background: bar_bg })
             }
         }
+        v.on_click(move on_focus_input)
+        let mode_hint: str = if props.input_focused {
+            "Ctrl+K Palette · Enter Send · Tab Slash · ↑↓ Hist · Esc Nav · q Quit"
+        } else {
+            "Ctrl+K Palette · i Type · / Slash · Ctrl+B Branches · q Quit"
+        }
         v.text(
-            "Ctrl+K Palette · Ctrl+B Branches · Drag/Copy · q Quit",
+            mode_hint,
             tui.TextOptions { foreground: ink_muted(), dim: true },
         )
     }
