@@ -1,0 +1,291 @@
+namespace tia_cli
+
+// ============================================================================
+// True Parallel Tool Wave Executor (std.tasks.for_n_bounded) + Lua Hook Bridge
+// ============================================================================
+
+pub struct ParallelWaveOutcome {
+    pub results: Vec<tia_core.ToolResult>,
+    pub executed_count: u64,
+    pub denied_count: u64,
+}
+
+pub fn lane_label_of(call: tia_core.ToolCall) -> str {
+    let raw: str = call.arguments_json.trim().clone()
+    let c: std.json.Cursor = std.json.Cursor.new(raw)
+    if (try c.opt_str("path")) is .Ok(.Some(p)) && !p.is_empty() {
+        return p
+    }
+    if (try c.opt_str("command")) is .Ok(.Some(cmd)) && !cmd.is_empty() {
+        return if cmd.len() > 28u64 { "${cmd[0..cmd.floor_char_boundary(28u64)]}…" } else { cmd }
+    }
+    if (try c.opt_str("pattern")) is .Ok(.Some(pat)) && !pat.is_empty() {
+        return "pattern=$pat"
+    }
+    if (try c.opt_str("query")) is .Ok(.Some(q)) && !q.is_empty() {
+        return "query=$q"
+    }
+    if raw.len() > 26u64 {
+        "${raw[0..raw.floor_char_boundary(26u64)]}…"
+    } else if raw.is_empty() {
+        call.name.clone()
+    } else {
+        raw
+    }
+}
+
+priv fn plugin_has_hook(plugins: tia_dynamic.PluginHost, event: str) -> bool {
+    for h in plugins.registered_hooks() {
+        if h == event {
+            return true
+        }
+    }
+    false
+}
+
+priv fn plugin_has_tool(plugins: tia_dynamic.PluginHost, name: str) -> bool {
+    for t in plugins.registered_tools() {
+        if t.name == name {
+            return true
+        }
+    }
+    false
+}
+
+/// Build the merged built-in + dynamic Lua `ToolSpec` list for LLM requests.
+pub fn merged_tool_specs(
+    reg: tia_tools.ToolRegistry,
+    plugins: tia_dynamic.PluginHost,
+) -> Vec<tia_core.ToolSpec> {
+    let out: Vec<tia_core.ToolSpec> = reg.tools.clone()
+    for t in plugins.registered_tools() {
+        out.push(t.clone())
+    }
+    out
+}
+
+/// Build `SlashSuggestion` entries for every dynamically registered Lua plugin command.
+pub fn plugin_slash_suggestions(plugins: tia_dynamic.PluginHost) -> Vec<tia_tui.SlashSuggestion> {
+    let out: Vec<tia_tui.SlashSuggestion> = Vec.new<tia_tui.SlashSuggestion>()
+    for c in plugins.registered_commands() {
+        let slash_name: str = if c.name.starts_with("/") { c.name.clone() } else { "/${c.name}" }
+        out.push(tia_tui.SlashSuggestion {
+            name: slash_name.clone(),
+            usage: slash_name,
+            description: "[lua] ${c.description}",
+            needs_arg: false,
+        })
+    }
+    out
+}
+
+/// Execute one conflict-free wave of tool calls:
+/// 1. Evaluates sandboxed Lua `before_tool` hooks (supporting `.Deny` safety vetoes).
+/// 2. Broadcasts `WaveLanesInit` to the Neon TUI multi-lane progress panel.
+/// 3. Runs all non-denied built-in calls **concurrently** via `std.tasks.for_n_bounded`
+///    (streaming live per-lane `WaveLaneUpdate` + `ToolCardAdd` messages as each thread finishes!).
+/// 4. Runs dynamic Lua tool calls and `after_tool` hooks on the sandboxed VM.
+/// 5. Returns `ToolResult`s in exact original wave order.
+pub fn execute_wave_parallel(
+    wave_index: u64,
+    wave_calls: [tia_core.ToolCall],
+    reg: tia_tools.ToolRegistry,
+    mut plugins: tia_dynamic.PluginHost,
+    inbox: std.sync.Channel<tia_tui.TuiMsg>,
+    waker: terminal.Waker,
+) -> ParallelWaveOutcome needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process, terminal.TermWakeSys } {
+    let n: u64 = wave_calls.len()
+    let has_before: bool = plugin_has_hook(plugins, "before_tool")
+    let has_after: bool = plugin_has_hook(plugins, "after_tool")
+
+    let lanes: Vec<tia_tui.WaveLane> = Vec.with_capacity<tia_tui.WaveLane>(n)
+    // Slot map: 0 = denied, 1 = parallel builtin, 2 = dynamic lua
+    let slot_kind: Vec<u8> = Vec.with_capacity<u8>(n)
+    let slot_sub_idx: Vec<u64> = Vec.with_capacity<u64>(n)
+    let denied_results: Vec<tia_core.ToolResult> = Vec.new<tia_core.ToolResult>()
+    let par_calls: Vec<tia_core.ToolCall> = Vec.new<tia_core.ToolCall>()
+    let dyn_calls: Vec<tia_core.ToolCall> = Vec.new<tia_core.ToolCall>()
+
+    for i in 0..n {
+        let call: tia_core.ToolCall = wave_calls[i].clone()
+        let label: str = lane_label_of(call)
+        let denied_reason: Option<str> = .None
+        if has_before {
+            let payload: str = "${call.name} ${call.arguments_json}"
+            let verdict: tia_dynamic.HookVerdict = match try plugins.run_hook("before_tool", payload) {
+                .Ok(v) => v,
+                .Err(_) => tia_dynamic.HookVerdict.Allow,
+            }
+            if verdict is .Deny { reason } {
+                denied_reason = .Some(reason)
+            }
+        }
+        match denied_reason {
+            .Some(reason) => {
+                lanes.push(tia_tui.WaveLane {
+                    call_id: call.id.clone(),
+                    tool_name: call.name.clone(),
+                    label: label,
+                    status: "DENIED",
+                    elapsed_ms: 0u64,
+                })
+                let res = tia_core.ToolResult {
+                    call_id: call.id.clone(),
+                    tool_name: call.name.clone(),
+                    output: "denied: $reason",
+                    is_error: true,
+                    truncated: false,
+                    elapsed_ms: 0u64,
+                }
+                slot_kind.push(0u8)
+                slot_sub_idx.push(denied_results.len())
+                denied_results.push(move res)
+            },
+            .None => {
+                lanes.push(tia_tui.WaveLane {
+                    call_id: call.id.clone(),
+                    tool_name: call.name.clone(),
+                    label: label,
+                    status: "RUNNING",
+                    elapsed_ms: 0u64,
+                })
+                if plugin_has_tool(plugins, call.name) {
+                    slot_kind.push(2u8)
+                    slot_sub_idx.push(dyn_calls.len())
+                    dyn_calls.push(move call)
+                } else {
+                    slot_kind.push(1u8)
+                    slot_sub_idx.push(par_calls.len())
+                    par_calls.push(move call)
+                }
+            },
+        }
+    }
+
+    let _ = inbox.send(tia_tui.TuiMsg.WaveLanesInit {
+        wave_index: wave_index,
+        lanes: move lanes,
+    })
+    let _ = waker.wake()
+
+    // Emit VETO cards immediately for any hook-denied calls
+    for i in 0..n {
+        if slot_kind[i] == 0u8 {
+            let di: u64 = slot_sub_idx[i]
+            let call: tia_core.ToolCall = wave_calls[i]
+            let res: tia_core.ToolResult = denied_results[di]
+            let _ = inbox.send(tia_tui.TuiMsg.ToolCardAdd {
+                kind: "error",
+                title: "${call.name} · VETOED by Lua hook",
+                body: res.output.clone(),
+                badge: "VETO",
+                is_error: true,
+                diff_lines: Vec.new<str>(),
+            })
+            let _ = waker.wake()
+        }
+    }
+
+    // TRUE CONCURRENT EXECUTION of all conflict-free built-in tools via std.tasks.for_n_bounded!
+    let par_n: u64 = par_calls.len()
+    let par_results: Vec<tia_core.ToolResult> = if par_n > 0u64 {
+        std.tasks.for_n_bounded<tia_core.ToolResult>(par_n, 8u64, |pi: u64| -> tia_core.ToolResult {
+            let call: tia_core.ToolCall = par_calls[pi].clone()
+            let t0: u64 = std.perf.now_ns()
+            let raw_res: tia_core.ToolResult = tia_tools.execute_builtin(reg, call)
+            let dt_ms: u64 = (std.perf.now_ns() - t0) / 1000000u64
+            let timed: tia_core.ToolResult = tia_core.ToolResult {
+                call_id: raw_res.call_id,
+                tool_name: raw_res.tool_name,
+                output: raw_res.output,
+                is_error: raw_res.is_error,
+                truncated: raw_res.truncated,
+                elapsed_ms: dt_ms,
+            }
+            let st: str = if timed.is_error { "ERR" } else { "DONE" }
+            let _ = inbox.send(tia_tui.TuiMsg.WaveLaneUpdate {
+                call_id: timed.call_id.clone(),
+                status: st,
+                elapsed_ms: dt_ms,
+            })
+            let _ = inbox.send(tool_card_from_result(call, timed))
+            let _ = waker.wake()
+            timed
+        })
+    } else {
+        Vec.new<tia_core.ToolResult>()
+    }
+
+    // Execute dynamic Lua plugin tools on the sandboxed VM
+    let dyn_results: Vec<tia_core.ToolResult> = Vec.with_capacity<tia_core.ToolResult>(dyn_calls.len())
+    for di in 0..dyn_calls.len() {
+        let call: tia_core.ToolCall = dyn_calls[di].clone()
+        let t0: u64 = std.perf.now_ns()
+        let res: tia_core.ToolResult = match try plugins.call_tool(call.name, call.arguments_json) {
+            .Ok(out) => tia_core.ToolResult {
+                call_id: call.id.clone(),
+                tool_name: call.name.clone(),
+                output: out,
+                is_error: false,
+                truncated: false,
+                elapsed_ms: (std.perf.now_ns() - t0) / 1000000u64,
+            },
+            .Err(err) => tia_core.ToolResult {
+                call_id: call.id.clone(),
+                tool_name: call.name.clone(),
+                output: "plugin error: $err",
+                is_error: true,
+                truncated: false,
+                elapsed_ms: (std.perf.now_ns() - t0) / 1000000u64,
+            },
+        }
+        let st: str = if res.is_error { "ERR" } else { "DONE" }
+        let _ = inbox.send(tia_tui.TuiMsg.WaveLaneUpdate {
+            call_id: res.call_id.clone(),
+            status: st,
+            elapsed_ms: res.elapsed_ms,
+        })
+        let _ = inbox.send(tia_tui.TuiMsg.ToolCardAdd {
+            kind: "plugin",
+            title: "${call.name} [lua] · ${call.id}",
+            body: res.output.clone(),
+            badge: if res.is_error { "ERR" } else { "LUA" },
+            is_error: res.is_error,
+            diff_lines: Vec.new<str>(),
+        })
+        let _ = waker.wake()
+        dyn_results.push(move res)
+    }
+
+    // Reassemble results in exact deterministic wave order and fire Lua after_tool hooks
+    let ordered: Vec<tia_core.ToolResult> = Vec.with_capacity<tia_core.ToolResult>(n)
+    let executed_count: u64 = 0u64
+    let denied_count: u64 = 0u64
+    for i in 0..n {
+        let k: u8 = slot_kind[i]
+        let si: u64 = slot_sub_idx[i]
+        let r: tia_core.ToolResult = if k == 0u8 {
+            denied_count += 1u64
+            denied_results[si].clone()
+        } else if k == 1u8 {
+            executed_count += 1u64
+            par_results[si].clone()
+        } else {
+            executed_count += 1u64
+            dyn_results[si].clone()
+        }
+        if k != 0u8 && has_after {
+            let _ = match try plugins.run_hook("after_tool", r.output) {
+                .Ok(_) => (),
+                .Err(_) => (),
+            }
+        }
+        ordered.push(move r)
+    }
+
+    ParallelWaveOutcome {
+        results: move ordered,
+        executed_count: executed_count,
+        denied_count: denied_count,
+    }
+}

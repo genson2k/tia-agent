@@ -321,3 +321,58 @@ test "SessionDag JSONL auto-save, resume, branch switch, and TUI hydration under
         assert hist[1] == "second prompt on branch"
     }
 }
+
+test "execute_wave_parallel runs conflict-free builtins via std.tasks alongside Lua tool and hook veto" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, terminal.TermWakeCtlSys, terminal.TermWakeSys } {
+        provide { std.sys.MemFs } {
+            std.sys.write_text("a.txt", "alpha line\n")?
+            std.sys.write_text("b.txt", "beta line\n")?
+
+            let reg: tia_tools.ToolRegistry = tia_tools.ToolRegistry.new()
+            let plugins: tia_dynamic.PluginHost = tia_dynamic.PluginHost.new(100000u64)?
+            defer plugins.close()
+            plugins.load_plugin("audit", EXAMPLE_AUDIT_LUA)?
+
+            let wake: terminal.WakeChannel = terminal.WakeChannel.open()
+            defer terminal.WakeChannel.close(move wake)
+            let waker: terminal.Waker = wake.waker()
+            let inbox: std.sync.Channel<tia_tui.TuiMsg> = std.sync.Channel.new<tia_tui.TuiMsg>(64u64)
+            defer std.sync.Channel.release(inbox)
+
+            let calls: Vec<tia_core.ToolCall> = [
+                tia_core.ToolCall {
+                    id: "c1",
+                    name: "read",
+                    arguments_json: "{\"path\":\"a.txt\"}",
+                    access: .ReadPath { path: "a.txt" },
+                },
+                tia_core.ToolCall {
+                    id: "c2",
+                    name: "read",
+                    arguments_json: "{\"path\":\"b.txt\"}",
+                    access: .ReadPath { path: "b.txt" },
+                },
+                tia_core.ToolCall {
+                    id: "c3",
+                    name: "word_stats",
+                    arguments_json: "{\"text\":\"hello parallel wave\"}",
+                    access: .Pure,
+                },
+                tia_core.ToolCall {
+                    id: "c4",
+                    name: "bash",
+                    arguments_json: "{\"command\":\"rm -rf /\"}",
+                    access: .Barrier,
+                },
+            ]
+            let out: ParallelWaveOutcome = execute_wave_parallel(0u64, calls.view_of(), reg, mut plugins, inbox, waker)
+            assert out.results.len() == 4u64
+            assert out.executed_count == 3u64
+            assert out.denied_count == 1u64
+            assert out.results[0].output.contains("alpha line")
+            assert out.results[1].output.contains("beta line")
+            assert out.results[2].output.contains("words=")
+            assert out.results[3].is_error && out.results[3].output.contains("denied:")
+        }
+    }
+}

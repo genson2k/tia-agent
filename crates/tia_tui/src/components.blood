@@ -22,6 +22,16 @@ pub struct CommandEntry {
     pub shortcut: str,
 }
 
+/// One live execution lane inside the parallel tool wave progress panel.
+@derive(Eq, Show)
+pub struct WaveLane {
+    pub call_id: str,
+    pub tool_name: str,
+    pub label: str,
+    pub status: str,
+    pub elapsed_ms: u64,
+}
+
 /// Interactive slash-command suggestion rendered above the prompt composer.
 @derive(Eq, Show)
 pub struct SlashSuggestion {
@@ -54,8 +64,14 @@ pub fn builtin_slash_suggestions() -> Vec<SlashSuggestion> {
     out.push(SlashSuggestion {
         name: "/tools",
         usage: "/tools",
-        description: "List built-in and dynamic tools",
+        description: "List built-in and dynamic Lua tools",
         needs_arg: false,
+    })
+    out.push(SlashSuggestion {
+        name: "/skills",
+        usage: "/skills <query>",
+        description: "Fuzzy search loaded SKILL.md skills",
+        needs_arg: true,
     })
     out.push(SlashSuggestion {
         name: "/session",
@@ -637,6 +653,109 @@ pub fn draw_timeline<Msg>(
     }
 }
 
+/// Draw the animated multi-lane parallel tool wave progress panel (`std.tasks`).
+pub fn draw_wave_lanes<Msg>(
+    mut v: tui.View<Msg>,
+    wave_index: u64,
+    lanes: [WaveLane],
+    elapsed_s: f64,
+) {
+    if lanes.is_empty() {
+        return
+    }
+    let n: u64 = lanes.len()
+    let done_cnt: u64 = 0u64
+    for l in lanes {
+        if l.status != "RUNNING" {
+            done_cnt += 1u64
+        }
+    }
+    v.col_keyed(
+        "wave_lanes_panel",
+        tui.Box {
+            width: .Fill,
+            height: .Hug,
+            background: bg_surface(),
+            border: .LeftThin,
+            border_color: if done_cnt == n { neon_emerald() } else { neon_amber() },
+            padding: .x(1),
+            gap: 0,
+        },
+    ) { mut v =>
+        v.row_keyed(
+            "wave_lanes_head",
+            tui.Box { width: .Fill, height: .fixed(1), gap: 1 },
+        ) { mut v =>
+            v.badge(
+                " WAVE $wave_index ",
+                tui.Style {
+                    foreground: bg_obsidian(),
+                    background: if done_cnt == n { neon_emerald() } else { neon_amber() },
+                    bold: true,
+                },
+            )
+            v.text(
+                "parallel lanes: $done_cnt/$n · std.tasks",
+                tui.TextOptions { foreground: ink_primary(), bold: true },
+            )
+        }
+        for i in 0..n {
+            let lane: WaveLane = lanes[i]
+            let is_run: bool = lane.status == "RUNNING"
+            let is_denied: bool = lane.status == "DENIED"
+            let is_err: bool = lane.status == "ERR"
+            let ratio: f32 = if is_run {
+                0.2 + 0.75 * tia_motion.neon_shimmer_phase(elapsed_s + i.to_f64() * 0.23, 1.35)
+            } else {
+                1.0
+            }
+            let badge_txt: str = if is_run {
+                tia_motion.spinner_frame(tia_motion.SpinnerTheme.Orbital, elapsed_s + i.to_f64() * 0.15)
+            } else if is_denied {
+                "VETO"
+            } else if is_err {
+                "ERR"
+            } else {
+                "OK"
+            }
+            let lane_col: tui.Color = if is_run {
+                neon_cyan()
+            } else if is_denied || is_err {
+                neon_rose()
+            } else {
+                neon_emerald()
+            }
+            let bar: str = tia_motion.progress_bar_glyphs(ratio, 12u64)
+            let suffix: str = if is_run { "running" } else { "${lane.elapsed_ms}ms" }
+            v.row_keyed(
+                "wave_lane_$i",
+                tui.Box { width: .Fill, height: .fixed(1), gap: 1 },
+            ) { mut v =>
+                v.badge(
+                    " $badge_txt ",
+                    tui.Style {
+                        foreground: bg_obsidian(),
+                        background: lane_col,
+                        bold: true,
+                    },
+                )
+                v.text(
+                    lane.tool_name,
+                    tui.TextOptions { foreground: lane_col, bold: true },
+                )
+                v.text(
+                    bar,
+                    tui.TextOptions { foreground: lane_col },
+                )
+                v.text(
+                    "${lane.label} ($suffix)",
+                    tui.TextOptions { foreground: ink_muted() },
+                )
+            }
+        }
+    }
+}
+
 /// Draw the animated right-side branch / plugin drawer. `cols` is the current
 /// spring-driven width from `tia_motion.drawer_cols`; hidden when `cols < 4`.
 pub fn draw_branch_drawer<Msg>(
@@ -645,6 +764,7 @@ pub fn draw_branch_drawer<Msg>(
     active_branch: str,
     branches: [str],
     plugin_count: u64,
+    skill_count: u64,
     active_tools: u64,
     on_branch: fn(u64) -> Msg,
 ) {
@@ -705,7 +825,7 @@ pub fn draw_branch_drawer<Msg>(
                 tui.TextOptions { foreground: border_subtle() },
             )
             v.text(
-                "plugins: $plugin_count",
+                "plugins: $plugin_count · skills: $skill_count",
                 tui.TextOptions { foreground: neon_magenta() },
             )
             v.text(

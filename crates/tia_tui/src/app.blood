@@ -25,6 +25,9 @@ pub enum TuiMsg {
     StreamTextDelta { delta: str, tok_per_sec: f32 },
     StreamThinkingDelta { delta: str },
     ToolWaveStart { wave_index: u64, call_count: u64 },
+    WaveLanesInit { wave_index: u64, lanes: Vec<WaveLane> },
+    WaveLaneUpdate { call_id: str, status: str, elapsed_ms: u64 },
+    PluginMetaSync { plugin_count: u64, skill_count: u64, slash_extras: Vec<SlashSuggestion> },
     ToolCardAdd { kind: str, title: str, body: str, badge: str, is_error: bool, diff_lines: Vec<str> },
     ScrollBy { delta: i64 },
     ScrollToTop,
@@ -58,7 +61,10 @@ pub struct TuiState {
     pub pending_submits: Vec<str>,
     pub session_path: str,
     pub plugin_count: u64,
+    pub skill_count: u64,
     pub active_tools: u64,
+    pub wave_index: u64,
+    pub wave_lanes: Vec<WaveLane>,
     pub context_ratio: f32,
     pub motion: tia_motion.MotionState,
     pub tok_counter: tia_motion.SmoothCounter,
@@ -140,7 +146,10 @@ pub fn TuiState.new(model_name: str) -> TuiState {
         pending_submits: Vec.new<str>(),
         session_path: ".tia/sessions/latest.jsonl",
         plugin_count: 0u64,
+        skill_count: 0u64,
         active_tools: 0u64,
+        wave_index: 0u64,
+        wave_lanes: Vec.new<WaveLane>(),
         context_ratio: 0.0,
         motion: tia_motion.MotionState.new(),
         tok_counter: tia_motion.SmoothCounter.new(),
@@ -332,7 +341,10 @@ pub fn TuiState.demo() -> TuiState {
         pending_submits: Vec.new<str>(),
         session_path: ".tia/sessions/demo.jsonl",
         plugin_count: 2u64,
+        skill_count: 1u64,
         active_tools: 3u64,
+        wave_index: 0u64,
+        wave_lanes: Vec.new<WaveLane>(),
         context_ratio: 0.42,
         motion: move motion,
         tok_counter: move tok_counter,
@@ -403,6 +415,9 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
                 gap: 0,
             },
         ) { mut v =>
+            if !s.wave_lanes.is_empty() {
+                draw_wave_lanes(mut v, s.wave_index, s.wave_lanes.view_of(), s.motion.elapsed_s)
+            }
             draw_timeline(
                 mut v,
                 s.items.view_of(),
@@ -419,6 +434,7 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
                     s.active_branch,
                     s.branches.view_of(),
                     s.plugin_count,
+                    s.skill_count,
                     s.active_tools,
                     msg_switch_branch,
                 )
@@ -747,9 +763,36 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
             }
             s.phase_label = "TOOLS W$wave_index"
             s.active_tools = call_count
+            s.wave_index = wave_index
             s.toast_text = "Wave $wave_index · executing $call_count tool(s)"
             tia_motion.trigger_toast(mut s.motion)
             sync_tail_scroll(mut s)
+            tui.Action.Redraw
+        }
+        .WaveLanesInit { wave_index, lanes } => {
+            s.wave_index = wave_index
+            s.wave_lanes = lanes.clone()
+            s.active_tools = lanes.len()
+            s.phase_label = "WAVE $wave_index (${lanes.len()}∥)"
+            tui.Action.Redraw
+        }
+        .WaveLaneUpdate { call_id, status, elapsed_ms } => {
+            for i in 0..s.wave_lanes.len() {
+                if s.wave_lanes[i].call_id == call_id {
+                    s.wave_lanes[i].status = status.clone()
+                    s.wave_lanes[i].elapsed_ms = elapsed_ms
+                }
+            }
+            tui.Action.Redraw
+        }
+        .PluginMetaSync { plugin_count, skill_count, slash_extras } => {
+            s.plugin_count = plugin_count
+            s.skill_count = skill_count
+            let base: Vec<SlashSuggestion> = builtin_slash_suggestions()
+            for ex in slash_extras {
+                base.push(ex.clone())
+            }
+            s.slash_commands = move base
             tui.Action.Redraw
         }
         .ToolCardAdd { kind, title, body, badge, is_error, diff_lines } => {

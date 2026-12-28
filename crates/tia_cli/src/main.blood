@@ -210,7 +210,7 @@ priv fn run_rpc_loop(
     0u8
 }
 
-priv fn tool_card_from_result(
+pub fn tool_card_from_result(
     call: tia_core.ToolCall,
     res: tia_core.ToolResult,
 ) -> tia_tui.TuiMsg {
@@ -248,14 +248,23 @@ priv fn save_dag_status(path: str, dag: tia_core.SessionDag) -> str needs { std.
     }
 }
 
+priv struct TuiSlashCtx {
+    session_path: str,
+    plugin_count: u64,
+    skill_count: u64,
+}
+
 priv fn handle_tui_slash(
     mut dag: tia_core.SessionDag,
     reg: tia_tools.ToolRegistry,
-    session_path: str,
+    mut plugins: tia_dynamic.PluginHost,
+    skills: tia_dynamic.SkillRegistry,
+    ctx: TuiSlashCtx,
     raw: str,
     inbox: std.sync.Channel<tia_tui.TuiMsg>,
     waker: terminal.Waker,
 ) -> bool needs { std.sys.Fs, terminal.TermWakeSys } {
+    let session_path: str = ctx.session_path
     let trimmed: str = raw.trim().clone()
     if !trimmed.starts_with("/") {
         return false
@@ -366,14 +375,16 @@ priv fn handle_tui_slash(
         return true
     }
     if cmd == "tools" {
+        let specs: Vec<tia_core.ToolSpec> = merged_tool_specs(reg, plugins)
         let body_txt: str = ""
-        for t in reg.tools {
+        for t in specs {
             if !body_txt.is_empty() { body_txt.push("\n") }
-            body_txt.push("${t.name} — ${t.description}")
+            let tag: str = if t.is_dynamic { "[lua]" } else { "[builtin]" }
+            body_txt.push("${t.name} $tag — ${t.description}")
         }
         let card = tia_tui.TimelineItem {
             kind: "tool",
-            title: "Registered Tools (${reg.tools.len()})",
+            title: "Registered Tools (${specs.len()})",
             body: body_txt,
             badge: "TOOLS",
             is_error: false,
@@ -384,7 +395,37 @@ priv fn handle_tui_slash(
             branches: dag_branch_list(dag),
             items: [card],
             replace_items: false,
-            toast: "${reg.tools.len()} built-in tools ready",
+            toast: "${specs.len()} tools (${ctx.plugin_count} plugin)",
+            session_path: session_path.clone(),
+        })
+        let _ = waker.wake()
+        return true
+    }
+    if cmd == "skills" {
+        let hits: Vec<tia_dynamic.SkillDoc> = skills.match_skills(arg, 8u64)
+        let body_txt: str = ""
+        if hits.is_empty() {
+            body_txt = "No loaded skills matching '$arg' (pass --skill <file.md>)"
+        } else {
+            for s in hits {
+                if !body_txt.is_empty() { body_txt.push("\n") }
+                body_txt.push("${s.name} — ${s.description}")
+            }
+        }
+        let card = tia_tui.TimelineItem {
+            kind: "plugin",
+            title: "Skills (${hits.len()}/${ctx.skill_count})",
+            body: body_txt,
+            badge: "SKILL",
+            is_error: false,
+            diff_lines: Vec.new<str>(),
+        }
+        let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+            active_branch: dag.active_branch.clone(),
+            branches: dag_branch_list(dag),
+            items: [card],
+            replace_items: false,
+            toast: "Matched ${hits.len()} skill(s)",
             session_path: session_path.clone(),
         })
         let _ = waker.wake()
@@ -394,7 +435,7 @@ priv fn handle_tui_slash(
         let card = tia_tui.TimelineItem {
             kind: "plugin",
             title: "Session Persistence",
-            body: "path: $session_path\nbranch: ${dag.active_branch}\nnodes: ${dag.nodes.len()}",
+            body: "path: $session_path\nbranch: ${dag.active_branch}\nnodes: ${dag.nodes.len()}\nplugins: ${ctx.plugin_count} · skills: ${ctx.skill_count}",
             badge: "JSONL",
             is_error: false,
             diff_lines: Vec.new<str>(),
@@ -410,24 +451,61 @@ priv fn handle_tui_slash(
         let _ = waker.wake()
         return true
     }
-    let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
-        active_branch: dag.active_branch.clone(),
-        branches: dag_branch_list(dag),
-        items: [],
-        replace_items: false,
-        toast: "Unknown slash command: /$cmd",
-        session_path: session_path.clone(),
-    })
-    let _ = waker.wake()
+    // Dynamic Lua plugin slash commands (e.g. /audit)
+    let dyn_out: Result<str, tia_dynamic.PluginError> = try plugins.run_command(cmd, arg)
+    match dyn_out {
+        .Ok(reply) => {
+            let card = tia_tui.TimelineItem {
+                kind: "plugin",
+                title: "/$cmd [lua plugin]",
+                body: reply.clone(),
+                badge: "LUA",
+                is_error: false,
+                diff_lines: Vec.new<str>(),
+            }
+            let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+                active_branch: dag.active_branch.clone(),
+                branches: dag_branch_list(dag),
+                items: [card],
+                replace_items: false,
+                toast: "/$cmd: $reply",
+                session_path: session_path.clone(),
+            })
+            let _ = waker.wake()
+        },
+        .Err(_) => {
+            let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+                active_branch: dag.active_branch.clone(),
+                branches: dag_branch_list(dag),
+                items: [],
+                replace_items: false,
+                toast: "Unknown slash command: /$cmd",
+                session_path: session_path.clone(),
+            })
+            let _ = waker.wake()
+        },
+    }
     true
+}
+
+priv struct TuiRunOpts {
+    initial_prompt: str,
+    session_path: str,
+    fresh_session: bool,
+    plugin_path: str,
+    skill_path: str,
 }
 
 priv fn run_tui_streaming(
     provider: tia_llm.ProviderConfig,
-    initial_prompt: str,
-    session_path: str,
-    fresh_session: bool,
+    run_opts: TuiRunOpts,
 ) -> u8 needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Stdio, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
+    let initial_prompt: str = run_opts.initial_prompt
+    let session_path: str = run_opts.session_path
+    let fresh_session: bool = run_opts.fresh_session
+    let plugin_path: str = run_opts.plugin_path
+    let skill_path: str = run_opts.skill_path
+
     let loaded_dag: Option<tia_core.SessionDag> = if fresh_session {
         .None
     } else {
@@ -461,7 +539,6 @@ priv fn run_tui_streaming(
     let prompt_ch: std.sync.Channel<str> = std.sync.Channel.new<str>(64u64)
     defer std.sync.Channel.release(prompt_ch)
 
-    // Drain any initial queued prompt into prompt_ch before entering the UI loop
     if !state.pending_submits.is_empty() {
         let init_batch: Vec<str> = std.mem.take(mut state.pending_submits)
         for p in init_batch {
@@ -471,6 +548,8 @@ priv fn run_tui_streaming(
 
     let prov_copy: tia_llm.ProviderConfig = provider.clone()
     let spath_copy: str = session_path.clone()
+    let ppath_copy: str = plugin_path.clone()
+    let skpath_copy: str = skill_path.clone()
     let exit_code: u8 = 0u8
     scope {
         let tick_task = fork {
@@ -495,6 +574,53 @@ priv fn run_tui_streaming(
                 .None => tia_core.SessionDag.new(),
             }
             let reg: tia_tools.ToolRegistry = tia_tools.ToolRegistry.new()
+            let plugins_opt: Result<tia_dynamic.PluginHost, tia_dynamic.PluginError> =
+                try tia_dynamic.PluginHost.new(200000u64)
+            match plugins_opt {
+                .Err(e) => {
+                    let _ = inbox.send(tia_tui.TuiMsg.StreamError { detail: "failed to init Lua PluginHost: $e" })
+                    let _ = waker_sse.wake()
+                },
+                .Ok(plugins) => {
+            defer plugins.close()
+            let plugin_count: u64 = 0u64
+            if !ppath_copy.is_empty() {
+                let src_opt: Option<str> = try {
+                    .Some(std.sys.Fs.read_text(ppath_copy)?)
+                } catch {
+                    std.sys.IoError { .. } => .None,
+                    std.Malformed { .. } => .None,
+                }
+                if src_opt is .Some(src) && !src.is_empty() {
+                    match try plugins.load_plugin("cli-plugin", src) {
+                        .Ok(_) => plugin_count += 1u64,
+                        .Err(e) => {
+                            let _ = inbox.send(tia_tui.TuiMsg.StreamError { detail: "plugin load failed: $e" })
+                            let _ = waker_sse.wake()
+                        },
+                    }
+                }
+            }
+            let skills: tia_dynamic.SkillRegistry = tia_dynamic.SkillRegistry.new()
+            if !skpath_copy.is_empty() {
+                let sk_opt: Option<str> = try {
+                    .Some(std.sys.Fs.read_text(skpath_copy)?)
+                } catch {
+                    std.sys.IoError { .. } => .None,
+                    std.Malformed { .. } => .None,
+                }
+                if sk_opt is .Some(md) && !md.is_empty() {
+                    skills.load(skpath_copy, md)
+                }
+            }
+            let skill_count: u64 = skills.len()
+            let _ = inbox.send(tia_tui.TuiMsg.PluginMetaSync {
+                plugin_count: plugin_count,
+                skill_count: skill_count,
+                slash_extras: plugin_slash_suggestions(plugins),
+            })
+            let _ = waker_sse.wake()
+
             let budget: tia_core.BudgetConfig = tia_core.BudgetConfig {
                 max_tokens: 128000u64,
                 reserve_output_tokens: 8192u64,
@@ -509,7 +635,12 @@ priv fn run_tui_streaming(
                     .Ok(p) => p,
                     .Err(_) => break,
                 }
-                if handle_tui_slash(mut work_dag, reg, spath_copy, next_prompt, inbox, waker_sse) {
+                let slash_ctx = TuiSlashCtx {
+                    session_path: spath_copy.clone(),
+                    plugin_count: plugin_count,
+                    skill_count: skill_count,
+                }
+                if handle_tui_slash(mut work_dag, reg, mut plugins, skills, slash_ctx, next_prompt, inbox, waker_sse) {
                     continue
                 }
                 turn_num += 1u64
@@ -528,9 +659,9 @@ priv fn run_tui_streaming(
                     let lineage = tia_core.active_lineage(work_dag)
                     let (messages, _plan) = tia_core.plan_context(lineage.view_of(), budget)
                     let req: tia_llm.LlmRequest = tia_llm.LlmRequest {
-                        system_prompt: "You are TIA, a Cyber-Neon native coding agent built in Blood. Use tools cleanly and report concisely.",
+                        system_prompt: "You are TIA, a Cyber-Neon native coding agent built in Blood. Batch independent read/grep/find calls in one turn so TIA runs them in parallel waves.",
                         messages: move messages,
-                        tools: reg.tools.clone(),
+                        tools: merged_tool_specs(reg, plugins),
                         stream: true,
                     }
                     let res: Result<tia_llm.LlmResponse, tia_llm.LlmError> = try tia_llm.stream_http(prov_copy, req) { delta =>
@@ -599,15 +730,23 @@ priv fn run_tui_streaming(
                                         call_count: wave.len(),
                                     })
                                     let _ = waker_sse.wake()
+                                    let wave_calls: Vec<tia_core.ToolCall> = Vec.with_capacity<tia_core.ToolCall>(wave.len())
                                     for idx in wave {
-                                        let call = resolved[idx].clone()
-                                        let result = tia_tools.execute_builtin(reg, call)
-                                        let _ = inbox.send(tool_card_from_result(call, result))
-                                        let _ = waker_sse.wake()
-                                        let est_out: u64 = tia_core.estimate_tokens(result.output)
+                                        wave_calls.push(resolved[idx].clone())
+                                    }
+                                    let outcome: ParallelWaveOutcome = execute_wave_parallel(
+                                        wave_counter,
+                                        wave_calls.view_of(),
+                                        reg,
+                                        mut plugins,
+                                        inbox,
+                                        waker_sse,
+                                    )
+                                    for res_item in outcome.results {
+                                        let est_out: u64 = tia_core.estimate_tokens(res_item.output)
                                         let tool_msg: tia_core.Message = tia_core.Message {
                                             role: tia_core.Role.Tool,
-                                            parts: [.ToolOutput { result: result }],
+                                            parts: [.ToolOutput { result: res_item.clone() }],
                                             pinned: false,
                                             estimated_tokens: est_out,
                                         }
@@ -638,6 +777,8 @@ priv fn run_tui_streaming(
                     })
                     let _ = waker_sse.wake()
                 }
+            }
+                },
             }
         }
         exit_code = tia_tui.run_interactive_session(mut state, inbox, prompt_ch, wake)
@@ -881,11 +1022,18 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 protocol: protocol,
                 model: model,
                 base_url: base_url,
+                plugin_path: plugin_path.clone(),
+                skill_path: skill_path.clone(),
+            }
+            let (provider, _use_mock) = resolve_provider(opts)
+            let ropts = TuiRunOpts {
+                initial_prompt: prompt,
+                session_path: session_path,
+                fresh_session: fresh_session,
                 plugin_path: plugin_path,
                 skill_path: skill_path,
             }
-            let (provider, _use_mock) = resolve_provider(opts)
-            return run_tui_streaming(provider, prompt, session_path, fresh_session)
+            return run_tui_streaming(provider, ropts)
         }
         if mode == "print" || rpc {
             let opts: LaunchOpts = LaunchOpts {

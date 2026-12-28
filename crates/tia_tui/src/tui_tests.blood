@@ -418,3 +418,40 @@ test "prompt composer supports typing, history Up/Down, and /slash autocomplete"
     assert state.input_focused
     assert state.input.text() == "/"
 }
+
+test "multi-lane parallel wave progress panel and dynamic plugin slash commands render cleanly" {
+    let state: TuiState = TuiState.live("deepseek-v4p1-flash", "")
+    let _ = update(mut state, TuiMsg.PluginMetaSync {
+        plugin_count: 1u64,
+        skill_count: 2u64,
+        slash_extras: [SlashSuggestion {
+            name: "/audit",
+            usage: "/audit",
+            description: "Show Lua plugin audit counters",
+            needs_arg: false,
+        }],
+    })
+    assert state.plugin_count == 1u64
+    assert state.skill_count == 2u64
+
+    // Dynamic Lua slash command appears in /au autocomplete!
+    state.input.set_text("/au")
+    let _ = update(mut state, TuiMsg.WaveLanesInit {
+        wave_index: 0u64,
+        lanes: [
+            WaveLane { call_id: "c1", tool_name: "read", label: "workspace.blood", status: "RUNNING", elapsed_ms: 0u64 },
+            WaveLane { call_id: "c2", tool_name: "grep", label: "pattern=Wave", status: "RUNNING", elapsed_ms: 0u64 },
+            WaveLane { call_id: "c3", tool_name: "bash", label: "rm -rf /", status: "DENIED", elapsed_ms: 0u64 },
+        ],
+    })
+    let _ = update(mut state, TuiMsg.WaveLaneUpdate { call_id: "c1", status: "DONE", elapsed_ms: 4u64 })
+    let _ = update(mut state, TuiMsg.Tick { dt_ms: 16u64 })
+
+    let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(110u16, 30u16)
+    app.draw { mut v => draw(mut state, mut v) }
+    assert app.contains("WAVE 0")
+    assert app.contains("parallel lanes: 2/3")
+    assert app.contains("VETO")
+    assert app.contains("4ms")
+    assert app.contains("/audit")
+}
