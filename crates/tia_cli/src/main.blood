@@ -1625,7 +1625,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             return 0u8
         }
         if show_version {
-            std.sys.Stdio.write_out("tia 0.1.0 (Blood v0.0.25 native coding agent)\n")?
+            std.sys.Stdio.write_out("tia 0.5.0 (Blood v0.0.25 native coding agent)\n")?
             return 0u8
         }
         if demo {

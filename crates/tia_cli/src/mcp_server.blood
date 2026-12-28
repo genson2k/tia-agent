@@ -73,7 +73,7 @@ pub fn create_mcp_session(
     let cfg = mcp.Session.Config {
         server: mcp.Implementation {
             name: "tia-agent",
-            version: "0.1.0",
+            version: "0.5.0",
             title: .Some("TIA-Agent Native MCP Server"),
         },
         instructions: .Some(

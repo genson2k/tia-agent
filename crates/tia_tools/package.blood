@@ -1,6 +1,6 @@
 Package {
     name: "tia_tools"
-    version: "0.1.0"
+    version: "0.5.0"
     caps: [.Fs, .Process, .Env]
     deps: [
         Dep { name: "tia_core" }

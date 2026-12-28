@@ -1,6 +1,6 @@
 Package {
     name: "tia_tui"
-    version: "0.1.0"
+    version: "0.5.0"
     caps: [.Env, .Tty, .Stdio, .Clock, .Scheduler]
     ffi: Ffi {}
     deps: [
