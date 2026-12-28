@@ -1,0 +1,421 @@
+namespace tia_cli
+
+// ============================================================================
+// Built-in Sub-Agent Swarm Orchestrator (Parallel `tia --rpc` child workers)
+// ============================================================================
+
+/// One sub-agent worker assignment within a swarm fan-out.
+@derive(Eq, Show)
+pub struct SwarmTask {
+    pub worker_id: str,
+    pub role: str,
+    pub prompt: str,
+}
+
+/// Configuration used to spawn each child `tia --rpc` worker process.
+pub struct SwarmSpawnConfig {
+    pub exe_path: str,
+    pub model: str,
+    pub base_url: str,
+    pub protocol: str,
+    pub plugin_path: str,
+    pub mock: bool,
+    pub timeout_ms: u64,
+}
+
+/// Aggregated result from one completed sub-agent worker.
+@derive(Eq, Show)
+pub struct SwarmWorkerResult {
+    pub worker_id: str,
+    pub role: str,
+    pub ok: bool,
+    pub reply: str,
+    pub waves: u64,
+    pub tools: u64,
+    pub elapsed_ms: u64,
+}
+
+/// Full summary of a parallel sub-agent swarm execution.
+@derive(Eq, Show)
+pub struct SwarmReport {
+    pub swarm_id: u64,
+    pub results: Vec<SwarmWorkerResult>,
+    pub succeeded: u64,
+    pub failed: u64,
+    pub total_ms: u64,
+}
+
+/// Tool specification exposed to the LLM so the coordinator agent can autonomously
+/// fan out parallel `tia --rpc` sub-agent workers.
+pub fn swarm_delegate_tool_spec() -> tia_core.ToolSpec {
+    tia_core.ToolSpec {
+        name: "swarm_delegate",
+        description: "Spawn parallel tia --rpc sub-agent workers to execute independent research, audit, or coding tasks concurrently and return aggregated results.",
+        parameters_schema_json: r#"{"type":"object","properties":{"tasks":{"type":"array","description":"Independent worker tasks to run in parallel","items":{"type":"object","properties":{"role":{"type":"string","description":"Short worker role name (e.g. auditor, researcher, tester)"},"prompt":{"type":"string","description":"Self-contained task prompt for this worker"}},"required":["prompt"]}}},"required":["tasks"]}"#,
+        required_cap: tia_core.Capability.ProcessExec,
+        is_dynamic: false,
+    }
+}
+
+priv fn truncate_preview(text: str, max_bytes: u64) -> str {
+    let single: str = text.replace("\n", " ").trim().clone()
+    if single.len() <= max_bytes {
+        single
+    } else {
+        let cut: u64 = single.floor_char_boundary(max_bytes)
+        "${single[0..cut]}…"
+    }
+}
+
+/// Parse `/swarm <role: prompt> | <role: prompt> ...` into structured `SwarmTask`s.
+pub fn parse_swarm_slash_arg(raw: str) -> Vec<SwarmTask> {
+    let out: Vec<SwarmTask> = Vec.new<SwarmTask>()
+    let parts: Vec<str> = raw.split("|")
+    let idx: u64 = 1u64
+    for seg in parts {
+        let trimmed: str = seg.trim().clone()
+        if trimmed.is_empty() {
+            continue
+        }
+        let role: str = "worker"
+        let prompt: str = trimmed.clone()
+        let colon: Option<u64> = try { .Some(trimmed.find(":")?) } catch { std.NotFound { .. } => .None }
+        if colon is .Some(ci) && ci > 0u64 && ci <= 24u64 {
+            let cand_role: str = trimmed[0..ci].trim().clone()
+            let cand_prompt: str = trimmed[ci + 1u64..trimmed.len()].trim().clone()
+            if !cand_role.is_empty() && !cand_role.contains(" ") && !cand_prompt.is_empty() {
+                role = cand_role
+                prompt = cand_prompt
+            }
+        }
+        out.push(SwarmTask {
+            worker_id: "w$idx",
+            role: role,
+            prompt: prompt,
+        })
+        idx += 1u64
+    }
+    out
+}
+
+/// Parse JSON arguments of `swarm_delegate` (`{"tasks":[{"role":...,"prompt":...}]}`).
+pub fn parse_swarm_tool_args(args_json: str) -> Vec<SwarmTask> {
+    let out: Vec<SwarmTask> = Vec.new<SwarmTask>()
+    let parsed: Result<std.json.Value, std.json.Bad> = try std.json.Value.parse(args_json.trim())
+    let val: std.json.Value = match parsed {
+        .Ok(v) => v,
+        .Err(_) => return out,
+    }
+    let idx: u64 = 1u64
+    if val is .Object { keys, values } {
+        for ki in 0..keys.len() {
+            if keys[ki] == "tasks" && values[ki] is .List { items } {
+                for ti in 0..items.len() {
+                    let item: std.json.Value = items[ti]
+                    if item is .Object { keys: tkeys, values: tvals } {
+                        let role: str = "worker"
+                        let prompt: str = ""
+                        for tk in 0..tkeys.len() {
+                            if tkeys[tk] == "role" && tvals[tk] is .Str { value: r } && !r.trim().is_empty() {
+                                role = r.trim().clone()
+                            } else if tkeys[tk] == "prompt" && tvals[tk] is .Str { value: p } {
+                                prompt = p.trim().clone()
+                            }
+                        }
+                        if !prompt.is_empty() {
+                            out.push(SwarmTask {
+                                worker_id: "w$idx",
+                                role: role,
+                                prompt: prompt,
+                            })
+                            idx += 1u64
+                        }
+                    } else if item is .Str { value: p } && !p.trim().is_empty() {
+                        out.push(SwarmTask {
+                            worker_id: "w$idx",
+                            role: "worker",
+                            prompt: p.trim().clone(),
+                        })
+                        idx += 1u64
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Build the exact NDJSON stdin payload sent to a child `tia --rpc` worker process.
+pub fn build_rpc_worker_stdin(prompt: str) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("cmd", "prompt")
+    w.field_str("text", prompt)
+    w.end_object()
+    let req_line: str = w.finish()
+    "$req_line\n{\"cmd\":\"quit\"}\n"
+}
+
+priv fn cursor_opt_str(c: std.json.Cursor, key: str) -> Option<str> {
+    match try c.opt_str(key) {
+        .Ok(v) => v,
+        .Err(_) => .None,
+    }
+}
+
+priv fn cursor_opt_u64(c: std.json.Cursor, key: str) -> u64 {
+    match try c.opt_u64(key) {
+        .Ok(.Some(v)) => v,
+        _ => 0u64,
+    }
+}
+
+priv fn cursor_opt_bool(c: std.json.Cursor, key: str) -> Option<bool> {
+    match try c.opt_bool(key) {
+        .Ok(v) => v,
+        .Err(_) => .None,
+    }
+}
+
+/// Parse NDJSON stdout emitted by a child `tia --rpc` worker into a `SwarmWorkerResult`.
+pub fn parse_rpc_worker_output(
+    task: SwarmTask,
+    stdout: str,
+    elapsed_ms: u64,
+) -> SwarmWorkerResult {
+    let lines: Vec<str> = stdout.lines()
+    for ln in lines {
+        let trimmed: str = ln.trim().clone()
+        if !trimmed.starts_with("{") {
+            continue
+        }
+        let bytes = std.bytes.of_str(trimmed)
+        let c: std.json.Cursor = std.json.Cursor.new(bytes.view_of())
+        if cursor_opt_bool(c, "bye") is .Some(true) {
+            continue
+        }
+        if cursor_opt_str(c, "reply") is .Some(rep) {
+            let ok_flag: bool = cursor_opt_bool(c, "ok") ?? true
+            let waves: u64 = cursor_opt_u64(c, "waves_executed")
+            let tools: u64 = cursor_opt_u64(c, "tool_calls_executed")
+            return SwarmWorkerResult {
+                worker_id: task.worker_id.clone(),
+                role: task.role.clone(),
+                ok: ok_flag,
+                reply: rep,
+                waves: waves,
+                tools: tools,
+                elapsed_ms: elapsed_ms,
+            }
+        }
+        if cursor_opt_str(c, "error") is .Some(err_msg) {
+            return SwarmWorkerResult {
+                worker_id: task.worker_id.clone(),
+                role: task.role.clone(),
+                ok: false,
+                reply: "rpc error: $err_msg",
+                waves: 0u64,
+                tools: 0u64,
+                elapsed_ms: elapsed_ms,
+            }
+        }
+    }
+    SwarmWorkerResult {
+        worker_id: task.worker_id.clone(),
+        role: task.role.clone(),
+        ok: false,
+        reply: if stdout.trim().is_empty() {
+            "worker exited with empty stdout"
+        } else {
+            truncate_preview(stdout, 200u64)
+        },
+        waves: 0u64,
+        tools: 0u64,
+        elapsed_ms: elapsed_ms,
+    }
+}
+
+/// Spawn one isolated `tia --rpc` child process, stream its NDJSON prompt over stdin,
+/// and reap it cleanly via Blood's linear `std.sys.PipeChild`.
+pub fn run_rpc_worker_proc(
+    cfg: SwarmSpawnConfig,
+    task: SwarmTask,
+) -> SwarmWorkerResult needs { std.sys.Process } {
+    let t0: u64 = std.perf.now_ns()
+    let cmd: std.sys.Command = std.sys.command(cfg.exe_path)
+    std.sys.arg(mut cmd, "--rpc")
+    if cfg.mock {
+        std.sys.arg(mut cmd, "--mock")
+    }
+    if !cfg.model.is_empty() {
+        std.sys.arg(mut cmd, "--model")
+        std.sys.arg(mut cmd, cfg.model)
+    }
+    if !cfg.base_url.is_empty() {
+        std.sys.arg(mut cmd, "--base-url")
+        std.sys.arg(mut cmd, cfg.base_url)
+    }
+    if !cfg.protocol.is_empty() {
+        std.sys.arg(mut cmd, "--protocol")
+        std.sys.arg(mut cmd, cfg.protocol)
+    }
+    if !cfg.plugin_path.is_empty() {
+        std.sys.arg(mut cmd, "--plugin")
+        std.sys.arg(mut cmd, cfg.plugin_path)
+    }
+    cmd.timeout_ns = cfg.timeout_ms * 1000000u64
+
+    let spawned: Result<std.sys.PipeChild, std.sys.IoError> = try std.sys.spawn_stdin(cmd)
+    let child: std.sys.PipeChild = match spawned {
+        .Ok(c) => c,
+        .Err(e) => {
+            let dt: u64 = (std.perf.now_ns() - t0) / 1000000u64
+            return SwarmWorkerResult {
+                worker_id: task.worker_id.clone(),
+                role: task.role.clone(),
+                ok: false,
+                reply: "spawn failed: $e",
+                waves: 0u64,
+                tools: 0u64,
+                elapsed_ms: dt,
+            }
+        },
+    }
+
+    let payload_str: str = build_rpc_worker_stdin(task.prompt)
+    let payload_bytes: Vec<u8> = std.bytes.of_str(payload_str)
+    let write_res: Result<(), std.sys.IoError> =
+        try std.sys.PipeChild.write_all(mut child, payload_bytes.view_of())
+    match write_res {
+        .Err(e) => {
+            std.sys.PipeChild.abort(move child)
+            let dt: u64 = (std.perf.now_ns() - t0) / 1000000u64
+            return SwarmWorkerResult {
+                worker_id: task.worker_id.clone(),
+                role: task.role.clone(),
+                ok: false,
+                reply: "stdin write failed: $e",
+                waves: 0u64,
+                tools: 0u64,
+                elapsed_ms: dt,
+            }
+        },
+        .Ok(_) => (),
+    }
+
+    let close_res: Result<std.sys.Output, std.sys.IoError> = try std.sys.PipeChild.close(move child)
+    let dt_ms: u64 = (std.perf.now_ns() - t0) / 1000000u64
+    match close_res {
+        .Ok(out) => parse_rpc_worker_output(task, out.stdout, dt_ms),
+        .Err(e) => SwarmWorkerResult {
+            worker_id: task.worker_id.clone(),
+            role: task.role.clone(),
+            ok: false,
+            reply: "worker process failed: $e",
+            waves: 0u64,
+            tools: 0u64,
+            elapsed_ms: dt_ms,
+        },
+    }
+}
+
+/// Format an aggregated `SwarmReport` into a concise multi-line report for TUI cards and LLM tool results.
+pub fn format_swarm_report(report: SwarmReport) -> str {
+    let out: str = "Swarm #${report.swarm_id} (${report.succeeded}/${report.results.len()} ok · ${report.total_ms}ms):"
+    for r in report.results {
+        let tag: str = if r.ok { "OK" } else { "ERR" }
+        out.push("\n[${r.worker_id}:${r.role} $tag · ${r.tools} tools · ${r.elapsed_ms}ms] ${r.reply}")
+    }
+    out
+}
+
+/// Resolve the current `tia` executable path for spawning child `--rpc` workers.
+pub fn resolve_self_exe() -> str needs { std.sys.Process } {
+    match try std.sys.Process.self_path() {
+        .Ok(p) => if p.is_empty() { "./tia" } else { p },
+        .Err(_) => "./tia",
+    }
+}
+
+/// Orchestrate `tasks` concurrently as parallel `tia --rpc` child processes via `std.tasks.for_n_bounded`,
+/// streaming live worker status updates and result cards to the Cyber-Neon TUI.
+pub fn execute_swarm_parallel(
+    swarm_id: u64,
+    tasks: [SwarmTask],
+    cfg: SwarmSpawnConfig,
+    inbox: std.sync.Channel<tia_tui.TuiMsg>,
+    waker: terminal.Waker,
+) -> SwarmReport needs { std.tasks.Tasks, std.sys.Process, terminal.TermWakeSys } {
+    let n: u64 = tasks.len()
+    let t_start: u64 = std.perf.now_ns()
+    let views: Vec<tia_tui.SwarmWorkerView> = Vec.with_capacity<tia_tui.SwarmWorkerView>(n)
+    for i in 0..n {
+        let t: SwarmTask = tasks[i]
+        views.push(tia_tui.SwarmWorkerView {
+            worker_id: t.worker_id.clone(),
+            role: t.role.clone(),
+            prompt_preview: truncate_preview(t.prompt, 44u64),
+            status: "RUNNING",
+            tools_used: 0u64,
+            elapsed_ms: 0u64,
+            snippet: "",
+        })
+    }
+    let _ = inbox.send(tia_tui.TuiMsg.SwarmInit {
+        swarm_id: swarm_id,
+        workers: move views,
+    })
+    let _ = waker.wake()
+
+    let results: Vec<SwarmWorkerResult> = if n > 0u64 {
+        std.tasks.for_n_bounded<SwarmWorkerResult>(n, 4u64, |i: u64| -> SwarmWorkerResult {
+            let task: SwarmTask = tasks[i].clone()
+            let res: SwarmWorkerResult = run_rpc_worker_proc(cfg, task)
+            let st: str = if res.ok { "DONE" } else { "ERR" }
+            let snip: str = truncate_preview(res.reply, 46u64)
+            let _ = inbox.send(tia_tui.TuiMsg.SwarmWorkerUpdate {
+                worker_id: res.worker_id.clone(),
+                status: st,
+                tools_used: res.tools,
+                elapsed_ms: res.elapsed_ms,
+                snippet: snip,
+            })
+            let body: str = if res.reply.len() > 360u64 {
+                let cut: u64 = res.reply.floor_char_boundary(360u64)
+                "${res.reply[0..cut]}…"
+            } else {
+                res.reply.clone()
+            }
+            let _ = inbox.send(tia_tui.TuiMsg.ToolCardAdd {
+                kind: if res.ok { "plugin" } else { "error" },
+                title: "Swarm #${swarm_id} · ${res.worker_id}:${res.role} (${res.tools} tools · ${res.elapsed_ms}ms)",
+                body: body,
+                badge: if res.ok { "SWARM" } else { "ERR" },
+                is_error: !res.ok,
+                diff_lines: Vec.new<str>(),
+            })
+            let _ = waker.wake()
+            res
+        })
+    } else {
+        Vec.new<SwarmWorkerResult>()
+    }
+
+    let succeeded: u64 = 0u64
+    let failed: u64 = 0u64
+    for r in results {
+        if r.ok {
+            succeeded += 1u64
+        } else {
+            failed += 1u64
+        }
+    }
+    let total_ms: u64 = (std.perf.now_ns() - t_start) / 1000000u64
+    SwarmReport {
+        swarm_id: swarm_id,
+        results: move results,
+        succeeded: succeeded,
+        failed: failed,
+        total_ms: total_ms,
+    }
+}

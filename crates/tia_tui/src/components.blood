@@ -32,6 +32,18 @@ pub struct WaveLane {
     pub elapsed_ms: u64,
 }
 
+/// One live worker row inside the Cyber-Neon sub-agent swarm monitor panel.
+@derive(Eq, Show)
+pub struct SwarmWorkerView {
+    pub worker_id: str,
+    pub role: str,
+    pub prompt_preview: str,
+    pub status: str,
+    pub tools_used: u64,
+    pub elapsed_ms: u64,
+    pub snippet: str,
+}
+
 /// Interactive slash-command suggestion rendered above the prompt composer.
 @derive(Eq, Show)
 pub struct SlashSuggestion {
@@ -42,7 +54,19 @@ pub struct SlashSuggestion {
 }
 
 pub fn builtin_slash_suggestions() -> Vec<SlashSuggestion> {
-    let out: Vec<SlashSuggestion> = Vec.with_capacity<SlashSuggestion>(10u64)
+    let out: Vec<SlashSuggestion> = Vec.with_capacity<SlashSuggestion>(12u64)
+    out.push(SlashSuggestion {
+        name: "/swarm",
+        usage: "/swarm <task1> | <task2>",
+        description: "Spawn parallel tia --rpc sub-agent workers live in TUI",
+        needs_arg: true,
+    })
+    out.push(SlashSuggestion {
+        name: "/swarm-clear",
+        usage: "/swarm-clear",
+        description: "Dismiss the finished sub-agent swarm monitor panel",
+        needs_arg: false,
+    })
     out.push(SlashSuggestion {
         name: "/undo",
         usage: "/undo",
@@ -761,6 +785,121 @@ pub fn draw_wave_lanes<Msg>(
                 )
                 v.text(
                     "${lane.label} ($suffix)",
+                    tui.TextOptions { foreground: ink_muted() },
+                )
+            }
+        }
+    }
+}
+
+/// Draw the live sub-agent swarm monitor panel tracking parallel `tia --rpc` child workers.
+pub fn draw_swarm_panel<Msg>(
+    mut v: tui.View<Msg>,
+    swarm_id: u64,
+    workers: [SwarmWorkerView],
+    elapsed_s: f64,
+) {
+    let n: u64 = workers.len()
+    if n == 0u64 {
+        return
+    }
+    let done_cnt: u64 = 0u64
+    let err_cnt: u64 = 0u64
+    for w in workers {
+        if w.status != "RUNNING" {
+            done_cnt += 1u64
+        }
+        if w.status == "ERR" {
+            err_cnt += 1u64
+        }
+    }
+    let panel_col: tui.Color = if done_cnt == n {
+        if err_cnt > 0u64 { neon_amber() } else { neon_emerald() }
+    } else {
+        neon_magenta()
+    }
+    v.col_keyed(
+        "swarm_panel",
+        tui.Box {
+            width: .Fill,
+            height: .Hug,
+            background: bg_surface(),
+            border: .LeftThin,
+            border_color: panel_col,
+            padding: .x(1),
+            gap: 0,
+        },
+    ) { mut v =>
+        v.row_keyed(
+            "swarm_panel_head",
+            tui.Box { width: .Fill, height: .fixed(1), gap: 1 },
+        ) { mut v =>
+            v.badge(
+                " SWARM #$swarm_id ",
+                tui.Style {
+                    foreground: bg_obsidian(),
+                    background: panel_col,
+                    bold: true,
+                },
+            )
+            v.text(
+                "workers: $done_cnt/$n · tia --rpc (parallel)",
+                tui.TextOptions { foreground: ink_primary(), bold: true },
+            )
+        }
+        for i in 0..n {
+            let w: SwarmWorkerView = workers[i]
+            let is_run: bool = w.status == "RUNNING"
+            let is_err: bool = w.status == "ERR"
+            let ratio: f32 = if is_run {
+                0.15 + 0.80 * tia_motion.neon_shimmer_phase(elapsed_s + i.to_f64() * 0.29, 1.15)
+            } else {
+                1.0
+            }
+            let badge_txt: str = if is_run {
+                tia_motion.spinner_frame(tia_motion.SpinnerTheme.NeonWave, elapsed_s + i.to_f64() * 0.19)
+            } else if is_err {
+                "ERR"
+            } else {
+                "OK"
+            }
+            let row_col: tui.Color = if is_run {
+                neon_magenta()
+            } else if is_err {
+                neon_rose()
+            } else {
+                neon_emerald()
+            }
+            let bar: str = tia_motion.progress_bar_glyphs(ratio, 10u64)
+            let detail: str = if is_run {
+                "${w.prompt_preview} (running)"
+            } else if !w.snippet.is_empty() {
+                "${w.snippet} (${w.tools_used}t · ${w.elapsed_ms}ms)"
+            } else {
+                "${w.prompt_preview} (${w.tools_used}t · ${w.elapsed_ms}ms)"
+            }
+            v.row_keyed(
+                "swarm_worker_$i",
+                tui.Box { width: .Fill, height: .fixed(1), gap: 1 },
+            ) { mut v =>
+                v.badge(
+                    " $badge_txt ",
+                    tui.Style {
+                        foreground: bg_obsidian(),
+                        background: row_col,
+                        bold: true,
+                    },
+                )
+                v.text(
+                    "${w.worker_id}:${w.role}",
+                    tui.TextOptions { foreground: row_col, bold: true },
+                )
+                v.text(
+                    bar,
+                    tui.TextOptions { foreground: row_col },
+                )
+                v.text(
+                    detail,
                     tui.TextOptions { foreground: ink_muted() },
                 )
             }

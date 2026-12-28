@@ -261,11 +261,13 @@ priv fn handle_tui_slash(
     mut plugins: tia_dynamic.PluginHost,
     skills: tia_dynamic.SkillRegistry,
     mut checkpoints: CheckpointManager,
+    mut swarm_counter: u64,
+    swarm_cfg: SwarmSpawnConfig,
     ctx: TuiSlashCtx,
     raw: str,
     inbox: std.sync.Channel<tia_tui.TuiMsg>,
     waker: terminal.Waker,
-) -> bool needs { std.sys.Fs, terminal.TermWakeSys } {
+) -> bool needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process, terminal.TermWakeSys } {
     let session_path: str = ctx.session_path
     let trimmed: str = raw.trim().clone()
     if !trimmed.starts_with("/") {
@@ -283,6 +285,35 @@ priv fn handle_tui_slash(
         let _ = save_dag_status(session_path, dag)
         let _ = inbox.send(tia_tui.TuiMsg.Quit)
         let _ = waker.wake()
+        return true
+    }
+    if cmd == "swarm" {
+        let tasks: Vec<SwarmTask> = parse_swarm_slash_arg(arg)
+        if tasks.is_empty() {
+            let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+                active_branch: dag.active_branch.clone(),
+                branches: dag_branch_list(dag),
+                items: [],
+                replace_items: false,
+                toast: "usage: /swarm role1: task 1 | role2: task 2",
+                session_path: session_path.clone(),
+            })
+            let _ = waker.wake()
+            return true
+        }
+        swarm_counter += 1u64
+        let rep: SwarmReport = execute_swarm_parallel(
+            swarm_counter,
+            tasks.view_of(),
+            swarm_cfg,
+            inbox,
+            waker,
+        )
+        let summary: str = format_swarm_report(rep)
+        let turn_id: u64 = dag.nodes.len() + 1u64
+        let _ = tia_core.append(mut dag, tia_core.message_text(.User, raw, false), turn_id)
+        let _ = tia_core.append(mut dag, tia_core.message_text(.Assistant, summary, false), turn_id)
+        let _ = save_dag_status(session_path, dag)
         return true
     }
     if cmd == "undo" {
@@ -706,7 +737,21 @@ priv fn run_tui_streaming(
             }
             let turn_num: u64 = work_dag.nodes.len()
             let wave_counter: u64 = 0u64
+            let swarm_counter: u64 = 0u64
             let checkpoints: CheckpointManager = CheckpointManager.new()
+            let wire_str: str = match prov_copy.protocol {
+                .AnthropicMessages => "anthropic",
+                _ => "openai",
+            }
+            let swarm_cfg = SwarmSpawnConfig {
+                exe_path: resolve_self_exe(),
+                model: prov_copy.model.clone(),
+                base_url: prov_copy.base_url.clone(),
+                protocol: wire_str,
+                plugin_path: ppath_copy.clone(),
+                mock: prov_copy.protocol is .Mock,
+                timeout_ms: 90000u64,
+            }
             loop {
                 let next_prompt: str = match try prompt_ch.recv() {
                     .Ok(p) => p,
@@ -717,7 +762,7 @@ priv fn run_tui_streaming(
                     plugin_count: plugin_count,
                     skill_count: skill_count,
                 }
-                if handle_tui_slash(mut work_dag, reg, mut plugins, skills, mut checkpoints, slash_ctx, next_prompt, inbox, waker_sse) {
+                if handle_tui_slash(mut work_dag, reg, mut plugins, skills, mut checkpoints, mut swarm_counter, swarm_cfg, slash_ctx, next_prompt, inbox, waker_sse) {
                     continue
                 }
                 turn_num += 1u64
@@ -735,10 +780,12 @@ priv fn run_tui_streaming(
                 while round < 8u64 && !done_ok {
                     let lineage = tia_core.active_lineage(work_dag)
                     let (messages, _plan) = tia_core.plan_context(lineage.view_of(), budget)
+                    let all_specs: Vec<tia_core.ToolSpec> = merged_tool_specs(reg, plugins)
+                    all_specs.push(swarm_delegate_tool_spec())
                     let req: tia_llm.LlmRequest = tia_llm.LlmRequest {
-                        system_prompt: "You are TIA, a Cyber-Neon native coding agent built in Blood. Batch independent read/grep/find calls in one turn so TIA runs them in parallel waves.",
+                        system_prompt: "You are TIA, a Cyber-Neon native coding agent built in Blood. Batch independent read/grep/find calls in one turn so TIA runs them in parallel waves, or call swarm_delegate to spawn parallel tia --rpc sub-agent workers.",
                         messages: move messages,
-                        tools: merged_tool_specs(reg, plugins),
+                        tools: move all_specs,
                         stream: true,
                     }
                     let res: Result<tia_llm.LlmResponse, tia_llm.LlmError> = try tia_llm.stream_http(prov_copy, req) { delta =>
@@ -808,37 +855,87 @@ priv fn run_tui_streaming(
                                     })
                                     let _ = waker_sse.wake()
                                     let wave_calls: Vec<tia_core.ToolCall> = Vec.with_capacity<tia_core.ToolCall>(wave.len())
+                                    let normal_calls: Vec<tia_core.ToolCall> = Vec.new<tia_core.ToolCall>()
+                                    let swarm_calls: Vec<tia_core.ToolCall> = Vec.new<tia_core.ToolCall>()
                                     for idx in wave {
-                                        wave_calls.push(resolved[idx].clone())
-                                    }
-                                    if capture_for_wave(mut checkpoints, wave_counter, wave_calls.view_of()) is .Some(cp) {
-                                        let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
-                                            active_branch: work_dag.active_branch.clone(),
-                                            branches: dag_branch_list(work_dag),
-                                            items: [],
-                                            replace_items: false,
-                                            toast: "Checkpoint #${cp.id} captured (${cp.files.len()} file · git:${cp.git_head}) · Ctrl+Z undo",
-                                            session_path: spath_copy.clone(),
-                                        })
-                                        let _ = waker_sse.wake()
-                                    }
-                                    let outcome: ParallelWaveOutcome = execute_wave_parallel(
-                                        wave_counter,
-                                        wave_calls.view_of(),
-                                        reg,
-                                        mut plugins,
-                                        inbox,
-                                        waker_sse,
-                                    )
-                                    for res_item in outcome.results {
-                                        let est_out: u64 = tia_core.estimate_tokens(res_item.output)
-                                        let tool_msg: tia_core.Message = tia_core.Message {
-                                            role: tia_core.Role.Tool,
-                                            parts: [.ToolOutput { result: res_item.clone() }],
-                                            pinned: false,
-                                            estimated_tokens: est_out,
+                                        let tc_w: tia_core.ToolCall = resolved[idx].clone()
+                                        if tc_w.name == "swarm_delegate" {
+                                            swarm_calls.push(move tc_w)
+                                        } else {
+                                            wave_calls.push(tc_w.clone())
+                                            normal_calls.push(move tc_w)
                                         }
-                                        let _ = tia_core.append(mut work_dag, move tool_msg, turn_num)
+                                    }
+                                    if !wave_calls.is_empty() {
+                                        if capture_for_wave(mut checkpoints, wave_counter, wave_calls.view_of()) is .Some(cp) {
+                                            let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+                                                active_branch: work_dag.active_branch.clone(),
+                                                branches: dag_branch_list(work_dag),
+                                                items: [],
+                                                replace_items: false,
+                                                toast: "Checkpoint #${cp.id} captured (${cp.files.len()} file · git:${cp.git_head}) · Ctrl+Z undo",
+                                                session_path: spath_copy.clone(),
+                                            })
+                                            let _ = waker_sse.wake()
+                                        }
+                                    }
+                                    if !normal_calls.is_empty() {
+                                        let outcome: ParallelWaveOutcome = execute_wave_parallel(
+                                            wave_counter,
+                                            normal_calls.view_of(),
+                                            reg,
+                                            mut plugins,
+                                            inbox,
+                                            waker_sse,
+                                        )
+                                        for res_item in outcome.results {
+                                            let est_out: u64 = tia_core.estimate_tokens(res_item.output)
+                                            let tool_msg: tia_core.Message = tia_core.Message {
+                                                role: tia_core.Role.Tool,
+                                                parts: [.ToolOutput { result: res_item.clone() }],
+                                                pinned: false,
+                                                estimated_tokens: est_out,
+                                            }
+                                            let _ = tia_core.append(mut work_dag, move tool_msg, turn_num)
+                                        }
+                                    }
+                                    for sc in swarm_calls {
+                                        let stasks: Vec<SwarmTask> = parse_swarm_tool_args(sc.arguments_json)
+                                        let sres: tia_core.ToolResult = if stasks.is_empty() {
+                                            tia_core.ToolResult {
+                                                call_id: sc.id.clone(),
+                                                tool_name: "swarm_delegate",
+                                                output: "swarm_delegate requires a non-empty tasks array",
+                                                is_error: true,
+                                                truncated: false,
+                                                elapsed_ms: 0u64,
+                                            }
+                                        } else {
+                                            swarm_counter += 1u64
+                                            let rep: SwarmReport = execute_swarm_parallel(
+                                                swarm_counter,
+                                                stasks.view_of(),
+                                                swarm_cfg,
+                                                inbox,
+                                                waker_sse,
+                                            )
+                                            tia_core.ToolResult {
+                                                call_id: sc.id.clone(),
+                                                tool_name: "swarm_delegate",
+                                                output: format_swarm_report(rep),
+                                                is_error: rep.failed > 0u64 && rep.succeeded == 0u64,
+                                                truncated: false,
+                                                elapsed_ms: rep.total_ms,
+                                            }
+                                        }
+                                        let est_s: u64 = tia_core.estimate_tokens(sres.output)
+                                        let smsg: tia_core.Message = tia_core.Message {
+                                            role: tia_core.Role.Tool,
+                                            parts: [.ToolOutput { result: move sres }],
+                                            pinned: false,
+                                            estimated_tokens: est_s,
+                                        }
+                                        let _ = tia_core.append(mut work_dag, move smsg, turn_num)
                                     }
                                     wave_counter += 1u64
                                 }

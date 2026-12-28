@@ -27,6 +27,9 @@ pub enum TuiMsg {
     ToolWaveStart { wave_index: u64, call_count: u64 },
     WaveLanesInit { wave_index: u64, lanes: Vec<WaveLane> },
     WaveLaneUpdate { call_id: str, status: str, elapsed_ms: u64 },
+    SwarmInit { swarm_id: u64, workers: Vec<SwarmWorkerView> },
+    SwarmWorkerUpdate { worker_id: str, status: str, tools_used: u64, elapsed_ms: u64, snippet: str },
+    SwarmClear,
     PluginMetaSync { plugin_count: u64, skill_count: u64, slash_extras: Vec<SlashSuggestion> },
     ToolCardAdd { kind: str, title: str, body: str, badge: str, is_error: bool, diff_lines: Vec<str> },
     ScrollBy { delta: i64 },
@@ -65,6 +68,8 @@ pub struct TuiState {
     pub active_tools: u64,
     pub wave_index: u64,
     pub wave_lanes: Vec<WaveLane>,
+    pub swarm_id: u64,
+    pub swarm_workers: Vec<SwarmWorkerView>,
     pub context_ratio: f32,
     pub motion: tia_motion.MotionState,
     pub tok_counter: tia_motion.SmoothCounter,
@@ -150,6 +155,8 @@ pub fn TuiState.new(model_name: str) -> TuiState {
         active_tools: 0u64,
         wave_index: 0u64,
         wave_lanes: Vec.new<WaveLane>(),
+        swarm_id: 0u64,
+        swarm_workers: Vec.new<SwarmWorkerView>(),
         context_ratio: 0.0,
         motion: tia_motion.MotionState.new(),
         tok_counter: tia_motion.SmoothCounter.new(),
@@ -345,6 +352,8 @@ pub fn TuiState.demo() -> TuiState {
         active_tools: 3u64,
         wave_index: 0u64,
         wave_lanes: Vec.new<WaveLane>(),
+        swarm_id: 0u64,
+        swarm_workers: Vec.new<SwarmWorkerView>(),
         context_ratio: 0.42,
         motion: move motion,
         tok_counter: move tok_counter,
@@ -415,6 +424,9 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
                 gap: 0,
             },
         ) { mut v =>
+            if !s.swarm_workers.is_empty() {
+                draw_swarm_panel(mut v, s.swarm_id, s.swarm_workers.view_of(), s.motion.elapsed_s)
+            }
             if !s.wave_lanes.is_empty() {
                 draw_wave_lanes(mut v, s.wave_index, s.wave_lanes.view_of(), s.motion.elapsed_s)
             }
@@ -632,6 +644,9 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
                 s.pending_submits.push(trimmed)
                 return tui.Action.Quit
             }
+            if trimmed == "/swarm-clear" {
+                return update(mut s, TuiMsg.SwarmClear)
+            }
             if !trimmed.starts_with("/") {
                 s.phase_label = "CONNECTING"
                 s.stream_rendered = ""
@@ -783,6 +798,41 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
                     s.wave_lanes[i].elapsed_ms = elapsed_ms
                 }
             }
+            tui.Action.Redraw
+        }
+        .SwarmInit { swarm_id, workers } => {
+            s.swarm_id = swarm_id
+            s.swarm_workers = workers.clone()
+            s.phase_label = "SWARM #${swarm_id} (${workers.len()}∥)"
+            s.toast_text = "Swarm #${swarm_id} spawned · ${workers.len()} tia --rpc worker(s)"
+            tia_motion.trigger_toast(mut s.motion)
+            tui.Action.Redraw
+        }
+        .SwarmWorkerUpdate { worker_id, status, tools_used, elapsed_ms, snippet } => {
+            let done_cnt: u64 = 0u64
+            let n: u64 = s.swarm_workers.len()
+            for i in 0..n {
+                if s.swarm_workers[i].worker_id == worker_id {
+                    s.swarm_workers[i].status = status.clone()
+                    s.swarm_workers[i].tools_used = tools_used
+                    s.swarm_workers[i].elapsed_ms = elapsed_ms
+                    s.swarm_workers[i].snippet = snippet.clone()
+                }
+                if s.swarm_workers[i].status != "RUNNING" {
+                    done_cnt += 1u64
+                }
+            }
+            if n > 0u64 && done_cnt == n {
+                s.phase_label = "SETTLED"
+                s.toast_text = "Swarm #${s.swarm_id} complete · $done_cnt/$n workers done"
+                tia_motion.trigger_toast(mut s.motion)
+            }
+            tui.Action.Redraw
+        }
+        .SwarmClear => {
+            s.swarm_workers = Vec.new<SwarmWorkerView>()
+            s.toast_text = "Swarm panel cleared"
+            tia_motion.trigger_toast(mut s.motion)
             tui.Action.Redraw
         }
         .PluginMetaSync { plugin_count, skill_count, slash_extras } => {

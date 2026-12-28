@@ -540,3 +540,49 @@ test "native MCP server handles initialize, tools/list, write+edit+checkpoint_un
         }
     }
 }
+
+test "swarm parser, NDJSON stdin/stdout codec, and delegate tool spec work deterministically" {
+    let slash_tasks: Vec<SwarmTask> = parse_swarm_slash_arg("auditor: check workspace.blood | tester: verify crates | summarize docs")
+    assert slash_tasks.len() == 3u64
+    assert slash_tasks[0].worker_id == "w1" && slash_tasks[0].role == "auditor" && slash_tasks[0].prompt == "check workspace.blood"
+    assert slash_tasks[1].worker_id == "w2" && slash_tasks[1].role == "tester" && slash_tasks[1].prompt == "verify crates"
+    assert slash_tasks[2].worker_id == "w3" && slash_tasks[2].role == "worker" && slash_tasks[2].prompt == "summarize docs"
+
+    let tool_tasks: Vec<SwarmTask> = parse_swarm_tool_args(
+        r#"{"tasks":[{"role":"arch","prompt":"inspect core"},{"role":"perf","prompt":"measure fps"}]}"#,
+    )
+    assert tool_tasks.len() == 2u64
+    assert tool_tasks[0].role == "arch" && tool_tasks[0].prompt == "inspect core"
+    assert tool_tasks[1].role == "perf" && tool_tasks[1].prompt == "measure fps"
+
+    let spec: tia_core.ToolSpec = swarm_delegate_tool_spec()
+    assert spec.name == "swarm_delegate"
+    assert spec.parameters_schema_json.contains("\"tasks\"")
+
+    let stdin_payload: str = build_rpc_worker_stdin("check \"quotes\"\nline2")
+    assert stdin_payload.contains("\"cmd\":\"prompt\"")
+    assert stdin_payload.contains("\"cmd\":\"quit\"")
+
+    let parsed_ok: SwarmWorkerResult = parse_rpc_worker_output(
+        slash_tasks[0],
+        "{\"ok\":true,\"reply\":\"all 7 crates clean\",\"waves_executed\":2,\"tool_calls_executed\":4}\n{\"ok\":true,\"bye\":true}\n",
+        120u64,
+    )
+    assert parsed_ok.ok
+    assert parsed_ok.reply == "all 7 crates clean"
+    assert parsed_ok.waves == 2u64
+    assert parsed_ok.tools == 4u64
+    assert parsed_ok.elapsed_ms == 120u64
+
+    let rep = SwarmReport {
+        swarm_id: 1u64,
+        results: [parsed_ok],
+        succeeded: 1u64,
+        failed: 0u64,
+        total_ms: 125u64,
+    }
+    let formatted: str = format_swarm_report(rep)
+    assert formatted.contains("Swarm #1 (1/1 ok")
+    assert formatted.contains("w1:auditor OK")
+    assert formatted.contains("all 7 crates clean")
+}
