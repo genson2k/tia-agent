@@ -19,8 +19,8 @@ jobs:
       - name: Install Blood toolchain
         run: |
           curl -fsSL https://blood-lang.org/install.sh | sh
-          echo "$HOME/.local/blood" >> "$GITHUB_PATH"
-          "$HOME/.local/blood/blood" --version
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          "$HOME/.blood/bin/blood" --version
 
       - name: Type & effect check (blood check)
         run: blood check
