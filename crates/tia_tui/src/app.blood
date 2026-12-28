@@ -18,6 +18,11 @@ pub enum TuiMsg {
     StreamStart { prompt: str },
     StreamTextDelta { delta: str, tok_per_sec: f32 },
     StreamThinkingDelta { delta: str },
+    ToolWaveStart { wave_index: u64, call_count: u64 },
+    ToolCardAdd { kind: str, title: str, body: str, badge: str, is_error: bool, diff_lines: Vec<str> },
+    ScrollBy { delta: i64 },
+    ScrollToTop,
+    ScrollToBottom,
     StreamComplete { input_tokens: u64, output_tokens: u64, ttft_ms: u64, total_ms: u64 },
     StreamError { detail: str },
     Quit,
@@ -46,6 +51,7 @@ pub struct TuiState {
     pub stream_rendered: str,
     pub stream_thinking: str,
     pub stream_done: bool,
+    pub follow_tail: bool,
     pub demo_step: u64,
 }
 
@@ -107,7 +113,40 @@ pub fn TuiState.new(model_name: str) -> TuiState {
         stream_rendered: "",
         stream_thinking: "",
         stream_done: false,
+        follow_tail: true,
         demo_step: 0u64,
+    }
+}
+
+priv fn estimate_timeline_rows(s: TuiState) -> f32 {
+    let rows: u64 = 0u64
+    for item in s.items {
+        rows += 1u64
+        if !item.body.is_empty() {
+            let blines: u64 = item.body.lines().len()
+            let wraps: u64 = (item.body.len() / 84u64) + 1u64
+            rows += if blines > wraps { blines } else { wraps }
+        }
+        rows += item.diff_lines.len()
+    }
+    if !s.stream_rendered.is_empty() {
+        rows += 1u64
+        let slines: u64 = s.stream_rendered.lines().len()
+        let swraps: u64 = (s.stream_rendered.len() / 84u64) + 1u64
+        rows += if slines > swraps { slines } else { swraps }
+    }
+    rows.to_f32()
+}
+
+priv fn max_scroll_row(s: TuiState) -> f32 {
+    let total: f32 = estimate_timeline_rows(s)
+    let viewport: f32 = 20.0
+    if total > viewport { total - viewport } else { 0.0 }
+}
+
+priv fn sync_tail_scroll(mut s: TuiState) {
+    if s.follow_tail {
+        tia_motion.set_scroll_target(mut s.motion, max_scroll_row(s))
     }
 }
 
@@ -225,6 +264,7 @@ pub fn TuiState.demo() -> TuiState {
         stream_rendered: "",
         stream_thinking: "",
         stream_done: false,
+        follow_tail: false,
         demo_step: 0u64,
     }
 
@@ -320,6 +360,7 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
             let chunk: str = tia_motion.drain_frame(mut s.pacer, dt_s)
             if !chunk.is_empty() {
                 s.stream_rendered.push(chunk)
+                sync_tail_scroll(mut s)
             }
             if s.stream_done && tia_motion.pending_len(s.pacer) == 0u64 && !s.stream_rendered.is_empty() {
                 let final_body: str = std.mem.take(mut s.stream_rendered)
@@ -332,6 +373,7 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
                     diff_lines: Vec.new<str>(),
                 })
                 s.stream_done = false
+                sync_tail_scroll(mut s)
             }
             s.context_ratio = s.motion.context_fill.x
             if s.palette_open && s.palette_query.is_empty() && !moving && !counter_moving {
@@ -453,6 +495,67 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
             s.stream_thinking.push(delta)
             tui.Action.Redraw
         }
+        .ToolWaveStart { wave_index, call_count } => {
+            let rem: str = tia_motion.flush_all(mut s.pacer)
+            if !rem.is_empty() {
+                s.stream_rendered.push(rem)
+            }
+            if !s.stream_rendered.is_empty() {
+                let partial: str = std.mem.take(mut s.stream_rendered)
+                s.items.push(TimelineItem {
+                    kind: "assistant",
+                    title: "Assistant · turn",
+                    body: partial,
+                    badge: "PLAN",
+                    is_error: false,
+                    diff_lines: Vec.new<str>(),
+                })
+            }
+            s.phase_label = "TOOLS W$wave_index"
+            s.active_tools = call_count
+            s.toast_text = "Wave $wave_index · executing $call_count tool(s)"
+            tia_motion.trigger_toast(mut s.motion)
+            sync_tail_scroll(mut s)
+            tui.Action.Redraw
+        }
+        .ToolCardAdd { kind, title, body, badge, is_error, diff_lines } => {
+            let has_diff: bool = !diff_lines.is_empty()
+            s.items.push(TimelineItem {
+                kind: kind.clone(),
+                title: title.clone(),
+                body: body.clone(),
+                badge: badge.clone(),
+                is_error: is_error,
+                diff_lines: diff_lines.clone(),
+            })
+            if has_diff {
+                s.motion.diff_reveal.x = 0.0
+                s.motion.diff_reveal.v = 0.0
+                s.motion.diff_reveal.to = 0.0
+                tia_motion.trigger_diff_reveal(mut s.motion)
+            }
+            sync_tail_scroll(mut s)
+            tui.Action.Redraw
+        }
+        .ScrollBy { delta } => {
+            let cur: f32 = s.motion.scroll_y.to
+            let max_y: f32 = max_scroll_row(s)
+            let next: f32 = cur + delta.to_f32()
+            let clamped: f32 = if next < 0.0 { 0.0 } else if next > max_y { max_y } else { next }
+            s.follow_tail = clamped >= max_y - 0.5
+            tia_motion.set_scroll_target(mut s.motion, clamped)
+            tui.Action.Redraw
+        }
+        .ScrollToTop => {
+            s.follow_tail = false
+            tia_motion.set_scroll_target(mut s.motion, 0.0)
+            tui.Action.Redraw
+        }
+        .ScrollToBottom => {
+            s.follow_tail = true
+            tia_motion.set_scroll_target(mut s.motion, max_scroll_row(s))
+            tui.Action.Redraw
+        }
         .StreamComplete { input_tokens, output_tokens, ttft_ms, total_ms } => {
             s.phase_label = "SETTLED"
             s.stream_done = true
@@ -517,6 +620,25 @@ pub fn on_key(mut s: TuiState, ev: terminal.Event) -> tui.Action {
         }
         if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
             return update(mut s, TuiMsg.TogglePalette)
+        }
+    } else {
+        if tui.matches_chord(tui.chord('j', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_DOWN, 0), ev) {
+            return update(mut s, TuiMsg.ScrollBy { delta: 3i64 })
+        }
+        if tui.matches_chord(tui.chord('k', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_UP, 0), ev) {
+            return update(mut s, TuiMsg.ScrollBy { delta: -3i64 })
+        }
+        if tui.matches_chord(tui.chord(terminal.KEY_PAGE_DOWN, 0), ev) {
+            return update(mut s, TuiMsg.ScrollBy { delta: 10i64 })
+        }
+        if tui.matches_chord(tui.chord(terminal.KEY_PAGE_UP, 0), ev) {
+            return update(mut s, TuiMsg.ScrollBy { delta: -10i64 })
+        }
+        if tui.matches_chord(tui.chord('g', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_HOME, 0), ev) {
+            return update(mut s, TuiMsg.ScrollToTop)
+        }
+        if tui.matches_chord(tui.chord('G', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_END, 0), ev) {
+            return update(mut s, TuiMsg.ScrollToBottom)
         }
     }
     tui.Action.None

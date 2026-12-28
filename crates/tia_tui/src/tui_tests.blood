@@ -126,3 +126,39 @@ test "live SSE messages pace smoothly through StreamPacer and commit on StreamCo
     assert app.contains("Closed-form springs preserve velocity on retarget.")
     assert app.contains("TTFT 140ms")
 }
+
+test "tool wave cards, diff reveal, and spring scroll work smoothly" {
+    let state: TuiState = TuiState.live("deepseek-v4p1-flash", "Build and test app")
+    let _ = update(mut state, TuiMsg.ToolWaveStart { wave_index: 0u64, call_count: 2u64 })
+    for i in 0..8 {
+        let _ = update(mut state, TuiMsg.ToolCardAdd {
+            kind: "diff",
+            title: "edit · file_$i.py",
+            body: "patched hunk $i",
+            badge: "DIFF",
+            is_error: false,
+            diff_lines: ["@@ -1,2 +1,3 @@", "-old_$i", "+new_$i"],
+        })
+    }
+    for i in 0..25 {
+        let _ = update(mut state, TuiMsg.Tick { dt_ms: 16u64 })
+    }
+    let bottom_y: u32 = tia_motion.scroll_row(state.motion)
+    assert bottom_y > 0u32
+
+    let _ = update(mut state, TuiMsg.ScrollToTop)
+    for i in 0..35 {
+        let _ = update(mut state, TuiMsg.Tick { dt_ms: 16u64 })
+    }
+    assert tia_motion.scroll_row(state.motion) == 0u32
+
+    let _ = update(mut state, TuiMsg.ScrollBy { delta: 6i64 })
+    for i in 0..30 {
+        let _ = update(mut state, TuiMsg.Tick { dt_ms: 16u64 })
+    }
+    assert tia_motion.scroll_row(state.motion) >= 5u32
+
+    let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 28u16)
+    app.draw { mut v => draw(state, mut v) }
+    assert app.contains("DIFF")
+}

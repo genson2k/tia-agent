@@ -17,6 +17,8 @@ pub struct MotionState {
     pub diff_reveal: motion.Value,
     /// Context-window meter fill (`0.0 .. 1.0`).
     pub context_fill: motion.Value,
+    /// Timeline vertical scroll position in terminal rows.
+    pub scroll_y: motion.Value,
     /// Total simulated elapsed time in seconds.
     pub elapsed_s: f64,
     /// Whether any animation channel is still in flight after the last tick.
@@ -31,6 +33,7 @@ pub fn MotionState.new() -> MotionState {
         toast_slide: motion.rest(0.0),
         diff_reveal: motion.rest(0.0),
         context_fill: motion.rest(0.0),
+        scroll_y: motion.rest(0.0),
         elapsed_s: 0.0,
         active_animations: false,
     }
@@ -81,6 +84,21 @@ pub fn set_context_ratio(mut m: MotionState, ratio: f32) {
     motion.retarget(mut m.context_fill, r)
 }
 
+/// Smoothly retarget the timeline vertical scroll row using spring physics.
+pub fn set_scroll_target(mut m: MotionState, row: f32) {
+    let target: f32 = if std.f32.is_finite(row) && row > 0.0 { row } else { 0.0 }
+    motion.retarget(mut m.scroll_y, target)
+}
+
+/// Current timeline vertical scroll offset in whole terminal rows.
+pub fn scroll_row(m: MotionState) -> u32 {
+    if !(m.scroll_y.x > 0.0) {
+        0u32
+    } else {
+        (m.scroll_y.x + 0.5).to_u64().to_u32()
+    }
+}
+
 priv fn drawer_spring(m: MotionState) -> motion.Spring {
     if m.drawer_width.to > 0.0 { motion.GLIDE.enter } else { motion.SNAP.exit }
 }
@@ -105,9 +123,10 @@ pub fn tick(mut m: MotionState, dt_s: f32) -> bool {
     let c: bool = motion.advance(mut m.toast_slide, ts, dt, 0.002)
     let d: bool = motion.advance(mut m.diff_reveal, motion.SETTLE.enter, dt, 0.002)
     let e: bool = motion.advance(mut m.context_fill, motion.SETTLE.enter, dt, 0.002)
+    let f: bool = motion.advance(mut m.scroll_y, motion.GLIDE.enter, dt, 0.05)
 
     m.elapsed_s += dt.to_f64()
-    let moving: bool = a || b || c || d || e
+    let moving: bool = a || b || c || d || e || f
     m.active_animations = moving
     moving
 }

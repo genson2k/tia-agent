@@ -161,7 +161,7 @@ pub fn draw_neon_header<Msg>(
     }
 }
 
-/// Draw the timeline stream: cards, tool badges, streaming text with cyan cursor,
+/// Draw the scrollable timeline stream: cards, tool badges, streaming text with cyan cursor,
 /// and syntax-tinted diff hunks gated by spring reveal visibility.
 pub fn draw_timeline<Msg>(
     mut v: tui.View<Msg>,
@@ -172,15 +172,17 @@ pub fn draw_timeline<Msg>(
     let total_hunks: u64 = count_diff_hunks(items)
     let hunk_cursor: u64 = 0
     let n: u64 = items.len()
-    v.col_keyed(
+    let scroll_y: u32 = tia_motion.scroll_row(motion_state)
+    v.scroll(
         "timeline",
-        tui.Box {
+        tui.Scroll {
             width: .Fill,
             height: .Fill,
             background: bg_obsidian(),
             padding: .x(1),
             gap: 0,
-            clip: true,
+            offset_y: scroll_y,
+            scrollbar: true,
         },
     ) { mut v =>
         for i in 0..n {
