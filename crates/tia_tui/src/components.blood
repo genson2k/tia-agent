@@ -242,6 +242,38 @@ priv fn slice_cols_utf8(line: str, start_c: u32, end_c: u32, to_end: bool) -> (u
     if hi < lo { (lo, lo) } else { (lo, hi) }
 }
 
+priv fn is_word_byte(b: u8) -> bool {
+    let is_lower: bool = b >= 97u8 && b <= 122u8
+    let is_upper: bool = b >= 65u8 && b <= 90u8
+    let is_digit: bool = b >= 48u8 && b <= 57u8
+    let is_sym: bool = b == 95u8 || b == 45u8
+    let is_utf8: bool = b >= 128u8
+    is_lower || is_upper || is_digit || is_sym || is_utf8
+}
+
+/// Compute screen-column `(start_col, end_col)` (inclusive, accounting for the
+/// 3-col timeline gutter) of the word at `col` inside `line`.
+pub fn word_bounds_at(line: str, col: u32) -> (u32, u32) {
+    let n: u64 = line.len()
+    if n == 0u64 {
+        return (col, col)
+    }
+    let idx_raw: u64 = if col > 3u32 { (col - 3u32).to_u64() } else { 0u64 }
+    let idx: u64 = if idx_raw >= n { n - 1u64 } else { idx_raw }
+    let target_word: bool = is_word_byte(line.byte(idx))
+    let lo: u64 = idx
+    while lo > 0u64 && is_word_byte(line.byte(lo - 1u64)) == target_word {
+        lo -= 1u64
+    }
+    let hi: u64 = idx
+    while hi + 1u64 < n && is_word_byte(line.byte(hi + 1u64)) == target_word {
+        hi += 1u64
+    }
+    let lo_safe: u64 = line.floor_char_boundary(lo)
+    let hi_end: u64 = if hi + 1u64 >= n { n - 1u64 } else { hi }
+    (lo_safe.to_u32() + 3u32, hi_end.to_u32() + 3u32)
+}
+
 /// Extract exact highlighted text across selected timeline rows.
 pub fn extract_selected_text(items: [TimelineItem], streaming_text: str, sel: TextSelection) -> str {
     if !sel.active {

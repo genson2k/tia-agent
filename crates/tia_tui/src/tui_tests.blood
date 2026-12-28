@@ -326,3 +326,57 @@ test "scrollbar thumb drag scrolls smoothly and drag-select copies highlighted t
     assert state.pending_osc52.starts_with("\x1b]52;c;")
     assert state.toast_text.contains("OSC 52")
 }
+
+test "double-click selects whole word and Shift+click extends selection with OSC 52 copy" {
+    let state: TuiState = TuiState.demo()
+    state.viewport_cols = 100u32
+    state.viewport_rows = 28u32
+    state.motion.scroll_y.x = 0.0
+    state.motion.scroll_y.to = 0.0
+
+    // Card 0 body (screen row 3, content row 1):
+    // "Refactor patch engine to support atomic multi-hunk diffs and preserve CRLF endings."
+    // Col 3..10 = "Refactor", col 12..16 = "patch"
+    let c1_press: terminal.Event = terminal.Event.Mouse {
+        kind: terminal.MOUSE_PRESS,
+        button: 0u8,
+        col: 14u32,
+        row: 3u32,
+        mods: 0u8,
+    }
+    let c1_rel: terminal.Event = terminal.Event.Mouse {
+        kind: terminal.MOUSE_RELEASE,
+        button: 0u8,
+        col: 14u32,
+        row: 3u32,
+        mods: 0u8,
+    }
+    // Rapid double-click at col 14, row 3 -> selects whole word "patch"
+    let _ = on_key(mut state, c1_press)
+    let _ = on_key(mut state, c1_rel)
+    let _ = on_key(mut state, c1_press)
+    let _ = on_key(mut state, c1_rel)
+    assert state.selection.active
+    assert state.clipboard_text == "patch"
+    assert state.pending_osc52.starts_with("\x1b]52;c;")
+
+    // Shift+click at col 34, row 3 -> extends selection from "patch" through "support"
+    state.pending_osc52 = ""
+    let shift_click: terminal.Event = terminal.Event.Mouse {
+        kind: terminal.MOUSE_PRESS,
+        button: 0u8,
+        col: 34u32,
+        row: 3u32,
+        mods: terminal.MOD_SHIFT,
+    }
+    let _ = on_key(mut state, shift_click)
+    assert state.selection.active
+    assert state.clipboard_text.starts_with("patch engine to supp")
+    assert state.pending_osc52.starts_with("\x1b]52;c;")
+    assert state.toast_text.contains("OSC 52")
+
+    // Render frame to confirm highlighted span draws cleanly
+    let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 28u16)
+    app.draw { mut v => draw(state, mut v) }
+    assert app.contains("OSC 52")
+}
