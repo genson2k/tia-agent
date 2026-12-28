@@ -1,8 +1,14 @@
 # TIA-Agent — Typed-Effect Native Coding Agent in Blood
 
-A **5.2 MB single native binary**, zero-GC, capability-safe coding agent built with **[Blood](https://blood-lang.org/) `v0.0.25`** — engineered to surpass [Pi](https://github.com/badlogic/pi-mono) with compile-time effect isolation, formal `pkg/verify` state-machine proofs, true parallel tool & sub-agent swarms, native MCP server + client, automatic wave checkpoints with 1-key undo, and a **62 FPS** spring-physics Cyber-Neon TUI.
+[![TIA-Agent CI](https://github.com/genson2k/tia-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/genson2k/tia-agent/actions/workflows/ci.yml)
+[![Release v0.5.0](https://img.shields.io/github/v/release/genson2k/tia-agent?color=22d3ee&label=release)](https://github.com/genson2k/tia-agent/releases/tag/v0.5.0)
+[![Blood v0.0.25](https://img.shields.io/badge/Blood-v0.0.25-e879f9)](https://blood-lang.org/)
+[![Tests 83/83](https://img.shields.io/badge/tests-83%2F83%20passed-34d399)](#quickstart-build-from-source)
+[![Lint 0/0/0](https://img.shields.io/badge/blood%20lint-0%2F0%2F0-34d399)](#quickstart-build-from-source)
 
-See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full design, data structures, algorithms, and UI motion specifications.
+A **5.3 MB single native binary**, zero-GC, capability-safe coding agent built with **[Blood](https://blood-lang.org/) `v0.0.25`** — engineered to surpass [Pi](https://github.com/badlogic/pi-mono) with compile-time effect isolation, formal `pkg/verify` state-machine proofs, true parallel tool & sub-agent swarms, native MCP server + client, automatic wave checkpoints with 1-key undo, and a **62 FPS** spring-physics Cyber-Neon TUI.
+
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full design and [CHANGELOG.md](./CHANGELOG.md) for `v0.5.0` release notes.
 
 ---
 
@@ -18,7 +24,29 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full design, data structures, a
 
 ---
 
-## Quickstart
+## Install Prebuilt Binary (`v0.5.0` · Linux x86_64)
+
+Download the verified standalone binary directly from [GitHub Releases](https://github.com/genson2k/tia-agent/releases/tag/v0.5.0) (no Blood toolchain required):
+
+```sh
+curl -fsSLO https://github.com/genson2k/tia-agent/releases/download/v0.5.0/tia-linux-x86_64
+curl -fsSLO https://github.com/genson2k/tia-agent/releases/download/v0.5.0/SHA256SUMS.txt
+sha256sum -c SHA256SUMS.txt
+chmod +x tia-linux-x86_64
+sudo mv tia-linux-x86_64 /usr/local/bin/tia
+tia --version   # tia 0.5.0 (Blood v0.0.25 native coding agent)
+```
+
+Or via GitHub CLI:
+
+```sh
+gh release download v0.5.0 --repo genson2k/tia-agent -p 'tia-linux-x86_64' -p 'SHA256SUMS.txt'
+sha256sum -c SHA256SUMS.txt && chmod +x tia-linux-x86_64
+```
+
+---
+
+## Quickstart (Build from Source)
 
 ```sh
 # 1. Fetch verified dependencies, check types, zero-lint gate (0/0/0), and full test suite (83 tests)
@@ -27,7 +55,7 @@ blood check
 blood lint
 blood test
 
-# 2. Build the single native binary (~5.2 MB, zero GC)
+# 2. Build the single native binary (~5.3 MB, zero GC)
 blood build tia_cli.main -o ./tia
 
 # 3. Launch modes
