@@ -356,3 +356,35 @@ test "complete_with_retry retries retryable errors" {
         assert good.text == "mock: hi"
     }
 }
+
+test "stream_http emits incremental deltas in mock mode and handles split utf8 bytes" {
+    let pending: Vec<u8> = []
+    // Vietnamese 'ệ' is UTF-8 bytes E1 BB 87 — split across two chunks
+    let a = decode_utf8_streaming(mut pending, [0xE1u8, 0xBBu8])
+    assert a == ""
+    let b = decode_utf8_streaming(mut pending, [0x87u8, 0x21u8])
+    assert b == "ệ!"
+
+    provide { http.Client.Host } {
+        let cfg = sample_cfg(WireProtocol.Mock)
+        let msg = tia_core.message_text(tia_core.Role.User, "hello world", false)
+        let req = LlmRequest {
+            system_prompt: "",
+            messages: [msg],
+            tools: [],
+            stream: true,
+        }
+        let collected = ""
+        let saw_finish = false
+        let resp = stream_http(cfg, req) { d =>
+            match d {
+                .Text { delta } => collected.push(delta),
+                .Finish { .. } => saw_finish = true,
+                _ => (),
+            }
+        }?
+        assert saw_finish
+        assert collected == resp.text
+        assert collected == "mock: hello world"
+    }
+}

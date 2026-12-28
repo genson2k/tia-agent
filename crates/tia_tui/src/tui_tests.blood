@@ -100,3 +100,29 @@ test "on_key routes q, b, p, d and Space chords" {
     let _ = on_key(mut state, sev)
     assert tia_motion.drawer_cols(state.motion) >= 0
 }
+
+test "live SSE messages pace smoothly through StreamPacer and commit on StreamComplete" {
+    let state: TuiState = TuiState.live("deepseek-v4p1-flash", "Explain springs")
+    let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 30u16)
+    let _ = update(mut state, TuiMsg.StreamTextDelta { delta: "Closed-form springs ", tok_per_sec: 165.0 })
+    let _ = update(mut state, TuiMsg.StreamTextDelta { delta: "preserve velocity on retarget.", tok_per_sec: 192.0 })
+    let _ = update(mut state, TuiMsg.Tick { dt_ms: 16u64 })
+    app.draw { mut v => draw(state, mut v) }
+    assert app.contains("STREAMING")
+    assert !state.stream_rendered.is_empty()
+
+    let _ = update(mut state, TuiMsg.StreamComplete {
+        input_tokens: 48u64,
+        output_tokens: 18u64,
+        ttft_ms: 140u64,
+        total_ms: 420u64,
+    })
+    for i in 0..60 {
+        let _ = update(mut state, TuiMsg.Tick { dt_ms: 16u64 })
+    }
+    app.draw { mut v => draw(state, mut v) }
+    assert app.contains("SETTLED")
+    assert app.contains("DONE")
+    assert app.contains("Closed-form springs preserve velocity on retarget.")
+    assert app.contains("TTFT 140ms")
+}

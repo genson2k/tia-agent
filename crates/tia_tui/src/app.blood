@@ -5,7 +5,7 @@ namespace tia_tui
 // ============================================================================
 
 /// Messages driving the Cyber-Neon TUI.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub enum TuiMsg {
     Tick { dt_ms: u64 },
     ToggleDrawer,
@@ -15,6 +15,11 @@ pub enum TuiMsg {
     TriggerDemoStep,
     DismissToast,
     SwitchBranch { idx: u64 },
+    StreamStart { prompt: str },
+    StreamTextDelta { delta: str, tok_per_sec: f32 },
+    StreamThinkingDelta { delta: str },
+    StreamComplete { input_tokens: u64, output_tokens: u64, ttft_ms: u64, total_ms: u64 },
+    StreamError { detail: str },
     Quit,
 }
 
@@ -39,6 +44,8 @@ pub struct TuiState {
     pub tok_counter: tia_motion.SmoothCounter,
     pub pacer: tia_motion.StreamPacer,
     pub stream_rendered: str,
+    pub stream_thinking: str,
+    pub stream_done: bool,
     pub demo_step: u64,
 }
 
@@ -98,8 +105,29 @@ pub fn TuiState.new(model_name: str) -> TuiState {
         tok_counter: tia_motion.SmoothCounter.new(),
         pacer: tia_motion.StreamPacer.new(),
         stream_rendered: "",
+        stream_thinking: "",
+        stream_done: false,
         demo_step: 0u64,
     }
+}
+
+/// Construct a live SSE-ready Cyber-Neon TUI state for `model_name` and `prompt`.
+pub fn TuiState.live(model_name: str, prompt: str) -> TuiState {
+    let s: TuiState = TuiState.new(model_name)
+    s.phase_label = "CONNECTING"
+    s.input_preview = prompt.clone()
+    s.toast_text = "SSE stream connecting…"
+    tia_motion.trigger_toast(mut s.motion)
+    tia_motion.set_context_ratio(mut s.motion, 0.08)
+    s.items.push(TimelineItem {
+        kind: "user",
+        title: "User · live SSE",
+        body: prompt.clone(),
+        badge: "USER",
+        is_error: false,
+        diff_lines: Vec.new<str>(),
+    })
+    s
 }
 
 priv fn make_diff_item() -> TimelineItem {
@@ -195,6 +223,8 @@ pub fn TuiState.demo() -> TuiState {
         tok_counter: move tok_counter,
         pacer: move pacer,
         stream_rendered: "",
+        stream_thinking: "",
+        stream_done: false,
         demo_step: 0u64,
     }
 
@@ -291,6 +321,18 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
             if !chunk.is_empty() {
                 s.stream_rendered.push(chunk)
             }
+            if s.stream_done && tia_motion.pending_len(s.pacer) == 0u64 && !s.stream_rendered.is_empty() {
+                let final_body: str = std.mem.take(mut s.stream_rendered)
+                s.items.push(TimelineItem {
+                    kind: "assistant",
+                    title: "Assistant · ${s.model_name}",
+                    body: final_body,
+                    badge: "DONE",
+                    is_error: false,
+                    diff_lines: Vec.new<str>(),
+                })
+                s.stream_done = false
+            }
             s.context_ratio = s.motion.context_fill.x
             if s.palette_open && s.palette_query.is_empty() && !moving && !counter_moving {
                 // Still redraw so streamed chunks appear smoothly.
@@ -379,6 +421,63 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
                 tui.Action.None
             }
         }
+        .StreamStart { prompt } => {
+            s.phase_label = "CONNECTING"
+            s.stream_rendered = ""
+            s.stream_thinking = ""
+            s.stream_done = false
+            s.pacer = tia_motion.StreamPacer.new()
+            s.input_preview = prompt.clone()
+            s.toast_text = "Connecting to SSE stream…"
+            tia_motion.trigger_toast(mut s.motion)
+            s.items.push(TimelineItem {
+                kind: "user",
+                title: "User · live SSE",
+                body: prompt.clone(),
+                badge: "USER",
+                is_error: false,
+                diff_lines: Vec.new<str>(),
+            })
+            tui.Action.Redraw
+        }
+        .StreamTextDelta { delta, tok_per_sec } => {
+            s.phase_label = "STREAMING"
+            tia_motion.push_chunk(mut s.pacer, delta)
+            if tok_per_sec > 0.0 {
+                tia_motion.set_target(mut s.tok_counter, tok_per_sec)
+            }
+            tui.Action.Redraw
+        }
+        .StreamThinkingDelta { delta } => {
+            s.phase_label = "THINKING"
+            s.stream_thinking.push(delta)
+            tui.Action.Redraw
+        }
+        .StreamComplete { input_tokens, output_tokens, ttft_ms, total_ms } => {
+            s.phase_label = "SETTLED"
+            s.stream_done = true
+            let total_tok: u64 = input_tokens + output_tokens
+            let ratio: f32 = (total_tok.to_f32() / 128000.0) + 0.05
+            tia_motion.set_context_ratio(mut s.motion, if ratio > 1.0 { 1.0 } else { ratio })
+            s.toast_text = "SSE settled · TTFT ${ttft_ms}ms · ${total_ms}ms · ${output_tokens} tok"
+            tia_motion.trigger_toast(mut s.motion)
+            tui.Action.Redraw
+        }
+        .StreamError { detail } => {
+            s.phase_label = "ERROR"
+            s.stream_done = false
+            s.toast_text = "Stream error: $detail"
+            tia_motion.trigger_toast(mut s.motion)
+            s.items.push(TimelineItem {
+                kind: "error",
+                title: "SSE Stream Error",
+                body: detail.clone(),
+                badge: "ERR",
+                is_error: true,
+                diff_lines: Vec.new<str>(),
+            })
+            tui.Action.Redraw
+        }
         .Quit => tui.Action.Quit,
     }
 }
@@ -423,8 +522,13 @@ pub fn on_key(mut s: TuiState, ev: terminal.Event) -> tui.Action {
     tui.Action.None
 }
 
-/// Run the interactive Cyber-Neon TUI on the host terminal.
-pub fn run_interactive(mut state: TuiState) -> u8 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
+/// Run the interactive Cyber-Neon TUI wired to an external async `inbox` + `wake` channel
+/// (used for live SSE token streaming + 60fps `StreamPacer` motion ticks).
+pub fn run_interactive_with_channel(
+    mut state: TuiState,
+    inbox: std.sync.Channel<TuiMsg>,
+    wake: terminal.WakeChannel,
+) -> u8 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
     let config: tui.RunConfig = tui.RunConfig {
         title: "TIA-Agent · Neon TUI",
         tick_ms: 16u64,
@@ -436,10 +540,6 @@ pub fn run_interactive(mut state: TuiState) -> u8 needs { terminal.HostSys, term
         terminal.caps_from_env(),
         config,
     )
-    let wake: terminal.WakeChannel = terminal.WakeChannel.open()
-    defer terminal.WakeChannel.close(move wake)
-    let inbox: std.sync.Channel<TuiMsg> = std.sync.Channel.new<TuiMsg>(64u64)
-    defer std.sync.Channel.release(inbox)
     let status: i32 = tui.run(
         mut rt,
         mut state,
@@ -451,6 +551,15 @@ pub fn run_interactive(mut state: TuiState) -> u8 needs { terminal.HostSys, term
         { mut s, ev, _ => on_key(mut s, ev) },
     )
     if status == 0 { 0 } else { 1 }
+}
+
+/// Run the interactive Cyber-Neon TUI on the host terminal.
+pub fn run_interactive(mut state: TuiState) -> u8 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
+    let wake: terminal.WakeChannel = terminal.WakeChannel.open()
+    defer terminal.WakeChannel.close(move wake)
+    let inbox: std.sync.Channel<TuiMsg> = std.sync.Channel.new<TuiMsg>(64u64)
+    defer std.sync.Channel.release(inbox)
+    run_interactive_with_channel(mut state, inbox, wake)
 }
 
 /// Render a crisp headless text frame of `state` at `cols x rows`.

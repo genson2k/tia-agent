@@ -254,6 +254,11 @@ pub fn encode_openai_request(cfg: ProviderConfig, req: LlmRequest) -> str {
     w.field_u64("max_tokens", cfg.max_tokens)
     w.field_f64("temperature", cfg.temperature_milli.to_f64() / 1000.0)
     w.field_bool("stream", req.stream)
+    if req.stream {
+        w.field_object("stream_options", |mut sw: std.json.Writer| {
+            sw.field_bool("include_usage", true)
+        })
+    }
     w.field_array("messages", |mut mw: std.json.Writer| {
         if !req.system_prompt.is_empty() {
             mw.begin_object()
@@ -348,6 +353,11 @@ pub fn encode_anthropic_request(cfg: ProviderConfig, req: LlmRequest) -> str {
     w.field_u64("max_tokens", cfg.max_tokens)
     w.field_f64("temperature", cfg.temperature_milli.to_f64() / 1000.0)
     w.field_bool("stream", req.stream)
+    if req.stream {
+        w.field_object("stream_options", |mut sw: std.json.Writer| {
+            sw.field_bool("include_usage", true)
+        })
+    }
     if !sys.is_empty() {
         w.field_str("system", sys)
     }

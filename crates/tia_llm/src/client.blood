@@ -362,3 +362,202 @@ pub layer LlmProvider.Http: LlmProvider needs { http.Client } {
         complete_http(cfg, req)?
     }
 }
+
+// ----------------------------------------------------------------------------
+// Real-time incremental SSE streaming via http.Client.open / read_body
+// ----------------------------------------------------------------------------
+
+priv fn utf8_valid_prefix_len(bytes: [u8]) -> u64 {
+    let n = bytes.len()
+    if n == 0u64 { return 0u64 }
+    let back: u64 = 0u64
+    while back < 4u64 && back < n {
+        let idx = n - 1u64 - back
+        let b = bytes[idx]
+        if (b & 0x80u8) == 0u8 {
+            return n
+        }
+        if (b & 0xC0u8) == 0xC0u8 {
+            let need: u64 = if (b & 0xE0u8) == 0xC0u8 {
+                2u64
+            } else if (b & 0xF0u8) == 0xE0u8 {
+                3u64
+            } else if (b & 0xF8u8) == 0xF0u8 {
+                4u64
+            } else {
+                1u64
+            }
+            let have = back + 1u64
+            return if have >= need { n } else { idx }
+        }
+        back += 1u64
+    }
+    n
+}
+
+priv fn decode_utf8_streaming(mut pending: Vec<u8>, incoming: [u8]) -> str {
+    for b in incoming {
+        pending.push(b)
+    }
+    let valid_n = utf8_valid_prefix_len(pending.view_of())
+    if valid_n == 0u64 { return "" }
+    let prefix = pending.slice(0u64, valid_n)
+    let rest = if valid_n < pending.len() {
+        pending.slice(valid_n, pending.len())
+    } else {
+        []
+    }
+    pending = move rest
+    std.text.from_utf8(prefix) ?? ""
+}
+
+priv fn build_http_request(cfg: ProviderConfig, req: LlmRequest, sse_accept: bool) -> http.ClientRequest fails { LlmError } {
+    let url = endpoint_url(cfg)
+    let body = match cfg.protocol {
+        .OpenAiChat => encode_openai_request(cfg, req),
+        .AnthropicMessages => encode_anthropic_request(cfg, req),
+        .Mock => "",
+    }
+    let r0 = http.ClientRequest.post(url).with_text_body(body)
+    let r1 = header_or_net(move r0, "Content-Type", "application/json")?
+    let r_acc = if sse_accept {
+        header_or_net(move r1, "Accept", "text/event-stream")?
+    } else {
+        r1
+    }
+    match cfg.protocol {
+        .OpenAiChat => {
+            if cfg.api_key.is_empty() {
+                r_acc
+            } else {
+                header_or_net(move r_acc, "Authorization", "Bearer ${cfg.api_key}")?
+            }
+        },
+        .AnthropicMessages => {
+            let ra = if cfg.api_key.is_empty() {
+                r_acc
+            } else {
+                header_or_net(move r_acc, "x-api-key", cfg.api_key)?
+            }
+            header_or_net(move ra, "anthropic-version", "2023-06-01")?
+        },
+        .Mock => r_acc,
+    }
+}
+
+/// Stream a live completion incrementally as SSE frames arrive over HTTP/TLS,
+/// invoking `on_delta` on each parsed `tia_core.StreamDelta` in real time.
+pub fn stream_http(
+    cfg: ProviderConfig,
+    req: LlmRequest,
+    on_delta: (tia_core.StreamDelta) -> (),
+) -> LlmResponse needs { http.Client } fails { LlmError } {
+    if cfg.protocol == .Mock {
+        let resp = complete_mock(cfg, req)?
+        let words = resp.text.split(" ")
+        for i in 0..words.len() {
+            let piece = if i == 0u64 { words[i].clone() } else { " ${words[i]}" }
+            on_delta(tia_core.StreamDelta.Text { delta: piece })
+        }
+        on_delta(tia_core.StreamDelta.UsageUpdate { usage: resp.usage })
+        on_delta(tia_core.StreamDelta.Finish { reason: resp.finish_reason.clone() })
+        return resp
+    }
+
+    let stream_req = LlmRequest {
+        system_prompt: req.system_prompt.clone(),
+        messages: req.messages.clone(),
+        tools: req.tools.clone(),
+        stream: true,
+    }
+    let http_req = build_http_request(cfg, stream_req, true)?
+    let opened: http.OpenedResponse = try {
+        http.Client.open(http_req)?
+    } catch {
+        err => fail .NetworkFail { detail: "$err" },
+    }
+    let retry_after_opt: Option<u64> = opened.retry_after_secs()
+    let (status_u16, _headers, body) = opened.into_parts()
+    defer http.Client.close_body_quiet(move body)
+    let status = status_u16.to_u64()
+    if status == 429u64 {
+        let ms = (retry_after_opt ?? 1u64) * 1000u64
+        fail .RateLimited { retry_after_ms: ms }
+    }
+    if status >= 400u64 {
+        let err_buf: Vec<u8> = []
+        loop {
+            let chunk = try {
+                http.Client.read_body(mut body, 4096u64)?
+            } catch {
+                err => fail .NetworkFail { detail: "$err" },
+            }
+            for b in chunk.data {
+                err_buf.push(b)
+            }
+            if chunk.done || err_buf.len() >= 16384u64 {
+                break
+            }
+        }
+        let detail = std.text.from_utf8(err_buf) ?? ""
+        fail .HttpFail { status: status, detail: detail }
+    }
+
+    let parser = SseParser.new()
+    let assembler = match cfg.protocol {
+        .AnthropicMessages => DeltaAssembler.anthropic(),
+        _ => DeltaAssembler.openai(),
+    }
+    let pending: Vec<u8> = []
+    loop {
+        let chunk = try {
+            http.Client.read_body(mut body, 2048u64)?
+        } catch {
+            err => fail .NetworkFail { detail: "$err" },
+        }
+        if !chunk.data.is_empty() {
+            let text_piece = decode_utf8_streaming(mut pending, chunk.data.view_of())
+            if !text_piece.is_empty() {
+                let events = feed(mut parser, text_piece)
+                for ev in events {
+                    let deltas = match cfg.protocol {
+                        .AnthropicMessages => ingest_anthropic_sse(mut assembler, ev),
+                        _ => ingest_openai_sse(mut assembler, ev),
+                    }
+                    for d in deltas {
+                        on_delta(d)
+                    }
+                }
+            }
+        }
+        if chunk.done {
+            break
+        }
+    }
+    if !pending.is_empty() {
+        let tail = std.text.from_utf8(pending) ?? ""
+        if !tail.is_empty() {
+            let events = feed(mut parser, tail)
+            for ev in events {
+                let deltas = match cfg.protocol {
+                    .AnthropicMessages => ingest_anthropic_sse(mut assembler, ev),
+                    _ => ingest_openai_sse(mut assembler, ev),
+                }
+                for d in deltas {
+                    on_delta(d)
+                }
+            }
+        }
+    }
+    let final_events = finish(mut parser)
+    for ev in final_events {
+        let deltas = match cfg.protocol {
+            .AnthropicMessages => ingest_anthropic_sse(mut assembler, ev),
+            _ => ingest_openai_sse(mut assembler, ev),
+        }
+        for d in deltas {
+            on_delta(d)
+        }
+    }
+    finalize(assembler)
+}

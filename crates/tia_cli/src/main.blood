@@ -21,9 +21,10 @@ USAGE:
 
 MODES:
   --print <prompt>        Run one agentic turn and print reply + telemetry
+  --stream <prompt>       Live real-time SSE token stream + 60fps pacer metrics + TUI frame
   --rpc                   Run headless NDJSON RPC loop on stdin/stdout
   --demo                  Render a live stepped Cyber-Neon TUI snapshot
-  --tui                   Launch the interactive Cyber-Neon TUI
+  --tui [--prompt <txt>]  Launch interactive Cyber-Neon TUI with real-time SSE streaming
   -h, --help              Show this help
   -v, --version           Show version
 
@@ -62,15 +63,11 @@ priv struct LaunchOpts {
     skill_path: str,
 }
 
-priv fn make_runtime(
-    opts: LaunchOpts,
-) -> (AgentRuntime, bool, str) needs { std.sys.Env, std.sys.Fs } fails { tia_dynamic.PluginError } {
+priv fn resolve_provider(opts: LaunchOpts) -> (tia_llm.ProviderConfig, bool) needs { std.sys.Env } {
     let mock_flag: bool = opts.mock_flag
     let protocol: str = opts.protocol
     let model: str = opts.model
     let base_url: str = opts.base_url
-    let plugin_path: str = opts.plugin_path
-    let skill_path: str = opts.skill_path
     let key: str = if protocol == "anthropic" {
         env_key("ANTHROPIC_API_KEY")
     } else {
@@ -111,6 +108,15 @@ priv fn make_runtime(
         max_tokens: 1024u64,
         temperature_milli: 200u64,
     }
+    (provider, use_mock)
+}
+
+priv fn make_runtime(
+    opts: LaunchOpts,
+) -> (AgentRuntime, bool, str) needs { std.sys.Env, std.sys.Fs } fails { tia_dynamic.PluginError } {
+    let plugin_path: str = opts.plugin_path
+    let skill_path: str = opts.skill_path
+    let (provider, use_mock) = resolve_provider(opts)
     let budget: tia_core.BudgetConfig = tia_core.BudgetConfig {
         max_tokens: 128000u64,
         reserve_output_tokens: 8192u64,
@@ -202,8 +208,210 @@ priv fn run_rpc_loop(
     0u8
 }
 
+priv fn run_tui_streaming(
+    provider: tia_llm.ProviderConfig,
+    prompt: str,
+) -> u8 needs { http.Client, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
+    let state: tia_tui.TuiState = tia_tui.TuiState.live(provider.model, prompt)
+    let wake: terminal.WakeChannel = terminal.WakeChannel.open()
+    defer terminal.WakeChannel.close(move wake)
+    let waker_tick: terminal.Waker = wake.waker()
+    let waker_sse: terminal.Waker = wake.waker()
+    let inbox: std.sync.Channel<tia_tui.TuiMsg> = std.sync.Channel.new<tia_tui.TuiMsg>(256u64)
+    defer std.sync.Channel.release(inbox)
+
+    let prov_copy: tia_llm.ProviderConfig = provider.clone()
+    let prompt_copy: str = prompt.clone()
+    let exit_code: u8 = 0u8
+    scope {
+        let tick_task = fork {
+            loop {
+                match try std.tasks.sleep(std.time.millis(16i64)) {
+                    .Ok(_) => (),
+                    .Err(_) => break,
+                }
+                match inbox.try_send(tia_tui.TuiMsg.Tick { dt_ms: 16u64 }) {
+                    .Ok(_) => {
+                        let _ = waker_tick.wake()
+                    },
+                    .Err(std.sync.SendError.Closed(_)) => break,
+                    .Err(std.sync.SendError.Full(_)) => (),
+                }
+            }
+        }
+        let sse_task = fork {
+            let start_ns: u64 = std.perf.now_ns()
+            let first_ns: u64 = 0u64
+            let streamed_chars: u64 = 0u64
+            let req: tia_llm.LlmRequest = tia_llm.LlmRequest {
+                system_prompt: "You are TIA, a concise Cyber-Neon native coding agent built in Blood.",
+                messages: [tia_core.message_text(tia_core.Role.User, prompt_copy, false)],
+                tools: [],
+                stream: true,
+            }
+            let res: Result<tia_llm.LlmResponse, tia_llm.LlmError> = try tia_llm.stream_http(prov_copy, req) { delta =>
+                let now_ns: u64 = std.perf.now_ns()
+                match delta {
+                    .Text { delta } => {
+                        if first_ns == 0u64 {
+                            first_ns = now_ns
+                        }
+                        streamed_chars += delta.len()
+                        let elapsed_s: f32 = ((now_ns - start_ns).to_f64() / 1000000000.0).to_f32()
+                        let est_tok: f32 = (streamed_chars.to_f32() / 4.0)
+                        let rate: f32 = if elapsed_s > 0.01 { est_tok / elapsed_s } else { 0.0 }
+                        let _ = inbox.send(tia_tui.TuiMsg.StreamTextDelta { delta: delta.clone(), tok_per_sec: rate })
+                        let _ = waker_sse.wake()
+                    },
+                    .Thinking { delta } => {
+                        let _ = inbox.send(tia_tui.TuiMsg.StreamThinkingDelta { delta: delta.clone() })
+                        let _ = waker_sse.wake()
+                    },
+                    _ => (),
+                }
+            }
+            let end_ns: u64 = std.perf.now_ns()
+            let total_ms: u64 = (end_ns - start_ns) / 1000000u64
+            let ttft_ms: u64 = if first_ns > start_ns { (first_ns - start_ns) / 1000000u64 } else { total_ms }
+            match res {
+                .Ok(resp) => {
+                    let out_tok: u64 = if resp.usage.output_tokens > 0u64 {
+                        resp.usage.output_tokens
+                    } else {
+                        tia_core.estimate_tokens(resp.text)
+                    }
+                    let _ = inbox.send(tia_tui.TuiMsg.StreamComplete {
+                        input_tokens: resp.usage.input_tokens,
+                        output_tokens: out_tok,
+                        ttft_ms: ttft_ms,
+                        total_ms: total_ms,
+                    })
+                    let _ = waker_sse.wake()
+                },
+                .Err(err) => {
+                    let _ = inbox.send(tia_tui.TuiMsg.StreamError { detail: "$err" })
+                    let _ = waker_sse.wake()
+                },
+            }
+        }
+        exit_code = tia_tui.run_interactive_with_channel(mut state, inbox, wake)
+        std.sync.Channel.close(inbox)
+        std.tasks.Task.join_ok(move tick_task)
+        std.tasks.Task.join_ok(move sse_task)
+    }
+    exit_code
+}
+
+priv fn run_stream_live(
+    provider: tia_llm.ProviderConfig,
+    prompt: str,
+) -> u8 needs { http.Client, std.sys.Stdio } fails { std.sys.IoError } {
+    let state: tia_tui.TuiState = tia_tui.TuiState.live(provider.model, prompt)
+    let start_ns: u64 = std.perf.now_ns()
+    let first_ns: u64 = 0u64
+    let last_chunk_ns: u64 = 0u64
+    let chunk_count: u64 = 0u64
+    let gap_sum_us: u64 = 0u64
+    let gap_max_us: u64 = 0u64
+    let streamed_chars: u64 = 0u64
+    let pacer_frames: u64 = 0u64
+    let stdout_errors: u64 = 0u64
+    let req: tia_llm.LlmRequest = tia_llm.LlmRequest {
+        system_prompt: "You are TIA, a concise Cyber-Neon native coding agent built in Blood.",
+        messages: [tia_core.message_text(tia_core.Role.User, prompt, false)],
+        tools: [],
+        stream: true,
+    }
+    let res: Result<tia_llm.LlmResponse, tia_llm.LlmError> = try tia_llm.stream_http(provider, req) { delta =>
+        let now_ns: u64 = std.perf.now_ns()
+        match delta {
+            .Text { delta } => {
+                if first_ns == 0u64 {
+                    first_ns = now_ns
+                } else if last_chunk_ns > 0u64 {
+                    let gap_us: u64 = (now_ns - last_chunk_ns) / 1000u64
+                    gap_sum_us += gap_us
+                    if gap_us > gap_max_us {
+                        gap_max_us = gap_us
+                    }
+                }
+                last_chunk_ns = now_ns
+                chunk_count += 1u64
+                streamed_chars += delta.len()
+                let elapsed_s: f32 = ((now_ns - start_ns).to_f64() / 1000000000.0).to_f32()
+                let est_tok: f32 = streamed_chars.to_f32() / 4.0
+                let rate: f32 = if elapsed_s > 0.01 { est_tok / elapsed_s } else { 0.0 }
+                let _ = tia_tui.update(mut state, tia_tui.TuiMsg.StreamTextDelta {
+                    delta: delta.clone(),
+                    tok_per_sec: rate,
+                })
+                let _ = tia_tui.update(mut state, tia_tui.TuiMsg.Tick { dt_ms: 16u64 })
+                pacer_frames += 1u64
+                match try std.sys.Stdio.write_out(delta) {
+                    .Ok(_) => (),
+                    .Err(_) => stdout_errors += 1u64,
+                }
+            },
+            .Thinking { delta } => {
+                let _ = tia_tui.update(mut state, tia_tui.TuiMsg.StreamThinkingDelta { delta: delta.clone() })
+            },
+            _ => (),
+        }
+    }
+    let end_ns: u64 = std.perf.now_ns()
+    let total_ms: u64 = (end_ns - start_ns) / 1000000u64
+    let ttft_ms: u64 = if first_ns > start_ns { (first_ns - start_ns) / 1000000u64 } else { total_ms }
+    match res {
+        .Ok(resp) => {
+            let out_tok: u64 = if resp.usage.output_tokens > 0u64 {
+                resp.usage.output_tokens
+            } else {
+                tia_core.estimate_tokens(resp.text)
+            }
+            let _ = tia_tui.update(mut state, tia_tui.TuiMsg.StreamComplete {
+                input_tokens: resp.usage.input_tokens,
+                output_tokens: out_tok,
+                ttft_ms: ttft_ms,
+                total_ms: total_ms,
+            })
+            // Drain remaining StreamPacer frames at 60fps until settled
+            let drain_guard: u64 = 0u64
+            while (tia_motion.pending_len(state.pacer) > 0u64 || state.stream_done) && drain_guard < 300u64 {
+                let _ = tia_tui.update(mut state, tia_tui.TuiMsg.Tick { dt_ms: 16u64 })
+                pacer_frames += 1u64
+                drain_guard += 1u64
+            }
+            let avg_gap_ms: f64 = if chunk_count > 1u64 {
+                (gap_sum_us.to_f64() / (chunk_count - 1u64).to_f64()) / 1000.0
+            } else {
+                0.0
+            }
+            let max_gap_ms: f64 = gap_max_us.to_f64() / 1000.0
+            let gen_s: f64 = if end_ns > first_ns && first_ns > 0u64 {
+                (end_ns - first_ns).to_f64() / 1000000000.0
+            } else {
+                (total_ms.to_f64() / 1000.0)
+            }
+            let tok_s: f64 = if gen_s > 0.001 { out_tok.to_f64() / gen_s } else { 0.0 }
+            std.sys.Stdio.write_out("\n\n=== TIA LIVE SSE STREAM TELEMETRY ===\n")?
+            std.sys.Stdio.write_out("model=${provider.model}\n")?
+            std.sys.Stdio.write_out("ttft_ms=$ttft_ms total_ms=$total_ms sse_chunks=$chunk_count chars=$streamed_chars\n")?
+            std.sys.Stdio.write_out("tokens: in=${resp.usage.input_tokens} out=$out_tok gen_tok_per_s=${tok_s.to_u64()}\n")?
+            std.sys.Stdio.write_out("network_gap: avg=${avg_gap_ms.to_u64()}ms max=${max_gap_ms.to_u64()}ms | pacer_60fps_frames=$pacer_frames\n")?
+            std.sys.Stdio.write_out("\n=== CYBER-NEON TUI SETTLED FRAME ===\n")?
+            std.sys.Stdio.write_out(tia_tui.render_snapshot(state, 100u16, 26u16))?
+            std.sys.Stdio.write_out("\n")?
+            0u8
+        },
+        .Err(err) => {
+            std.sys.Stdio.write_out("\nstream error: $err\n")?
+            1u8
+        },
+    }
+}
+
 pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { http.Client.Host, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
+    provide { http.Client.Host, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } {
         let args: Vec<str> = std.os.args()
         let show_help: bool = false
         let show_version: bool = false
@@ -242,6 +450,20 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 } else {
                     std.sys.Stdio.write_out("error: --print requires a prompt argument\n")?
                     return 2u8
+                }
+            } else if a == "--stream" {
+                if i + 1u64 < args.len() {
+                    i += 1u64
+                    prompt = args[i].clone()
+                    mode = "stream"
+                } else {
+                    std.sys.Stdio.write_out("error: --stream requires a prompt argument\n")?
+                    return 2u8
+                }
+            } else if a == "--prompt" {
+                if i + 1u64 < args.len() {
+                    i += 1u64
+                    prompt = args[i].clone()
                 }
             } else if a == "--model" {
                 if i + 1u64 < args.len() {
@@ -285,7 +507,36 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             std.sys.Stdio.write_out("\n")?
             return 0u8
         }
+        if mode == "stream" {
+            let opts: LaunchOpts = LaunchOpts {
+                mock_flag: mock,
+                protocol: protocol,
+                model: model,
+                base_url: base_url,
+                plugin_path: plugin_path,
+                skill_path: skill_path,
+            }
+            let (provider, _use_mock) = resolve_provider(opts)
+            return run_stream_live(provider, prompt)?
+        }
         if tui {
+            let opts: LaunchOpts = LaunchOpts {
+                mock_flag: mock,
+                protocol: protocol,
+                model: model,
+                base_url: base_url,
+                plugin_path: plugin_path,
+                skill_path: skill_path,
+            }
+            let (provider, use_mock) = resolve_provider(opts)
+            if !prompt.is_empty() || !use_mock {
+                let p: str = if prompt.is_empty() {
+                    "Explain in 4 concise bullet points how TIA-Agent combines Blood typed effects, spring physics, and parallel tool waves."
+                } else {
+                    prompt
+                }
+                return run_tui_streaming(provider, p)
+            }
             let state: tia_tui.TuiState = tia_tui.TuiState.demo()
             return tia_tui.run_interactive(mut state)
         }
