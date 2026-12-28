@@ -38,6 +38,7 @@ PROVIDER OPTIONS:
   --skill <file.md>       Load a dynamic SKILL.md document (plus .tia/skills/*/SKILL.md)
   --mcp-server <n=cmd>    Connect external stdio MCP server (plus .tia/mcp.json; repeatable)
   --policy <mode>         Approval policy: supervised | auto | full (default: full)
+  --isolated              Run swarm sub-agent workers in isolated git worktrees
   --session <path.jsonl>  SessionDag JSONL file (default: .tia/sessions/latest.jsonl)
   --new-session           Start a fresh empty session instead of resuming existing JSONL
 
@@ -266,6 +267,7 @@ priv fn handle_tui_slash(
     skills: tia_dynamic.SkillRegistry,
     mut checkpoints: CheckpointManager,
     mut policy_gate: PolicyGate,
+    mut worktrees: WorktreeRegistry,
     mut swarm_counter: u64,
     swarm_cfg: SwarmSpawnConfig,
     ctx: TuiSlashCtx,
@@ -326,25 +328,150 @@ priv fn handle_tui_slash(
         }
         return true
     }
+    if cmd == "diff" {
+        let (summary, diff_lines): (str, Vec<str>) = diff_working_tree(".")
+        let has_diff: bool = !diff_lines.is_empty()
+        let _ = inbox.send(tia_tui.TuiMsg.ToolCardAdd {
+            kind: if has_diff { "diff" } else { "plugin" },
+            title: "Git Live Diff (${current_git_branch(".")})",
+            body: summary.clone(),
+            badge: if has_diff { "DIFF" } else { "GIT" },
+            is_error: false,
+            diff_lines: move diff_lines,
+        })
+        let _ = waker.wake()
+        return true
+    }
+    if cmd == "branch-diff" {
+        if !arg.is_empty() {
+            let (summary, diff_lines): (str, Vec<str>) = diff_branch_lca(".", arg)
+            let has_diff: bool = !diff_lines.is_empty()
+            let _ = inbox.send(tia_tui.TuiMsg.ToolCardAdd {
+                kind: if has_diff { "diff" } else { "plugin" },
+                title: "Branch LCA Diff · $arg",
+                body: summary.clone(),
+                badge: if has_diff { "DIFF" } else { "LCA" },
+                is_error: false,
+                diff_lines: move diff_lines,
+            })
+            let _ = waker.wake()
+            return true
+        }
+        if worktrees.entries.is_empty() {
+            let (summary, diff_lines): (str, Vec<str>) = diff_working_tree(".")
+            let _ = inbox.send(tia_tui.TuiMsg.ToolCardAdd {
+                kind: if !diff_lines.is_empty() { "diff" } else { "plugin" },
+                title: "Branch Diff (no isolated swarm worktrees yet)",
+                body: summary,
+                badge: "LCA",
+                is_error: false,
+                diff_lines: move diff_lines,
+            })
+            let _ = waker.wake()
+            return true
+        }
+        for wt in worktrees.entries {
+            let (summary, diff_lines): (str, Vec<str>) = diff_branch_lca(".", wt.branch)
+            let has_diff: bool = !diff_lines.is_empty()
+            let _ = inbox.send(tia_tui.TuiMsg.ToolCardAdd {
+                kind: if has_diff { "diff" } else { "plugin" },
+                title: "Worktree Diff · ${wt.worker_id}:${wt.role} (${wt.branch})",
+                body: summary,
+                badge: if has_diff { "DIFF" } else { "LCA" },
+                is_error: false,
+                diff_lines: move diff_lines,
+            })
+        }
+        let _ = waker.wake()
+        return true
+    }
+    if cmd == "swarm-merge" {
+        if worktrees.entries.is_empty() {
+            let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+                active_branch: dag.active_branch.clone(),
+                branches: dag_branch_list(dag),
+                items: [],
+                replace_items: false,
+                toast: "No isolated swarm worktrees to merge (use /swarm --isolated ...)",
+                session_path: session_path.clone(),
+            })
+            let _ = waker.wake()
+            return true
+        }
+        let repo_root: str = git_repo_root(".") ?? "."
+        let filter: str = arg.trim().clone()
+        let remaining: Vec<WorkerWorktree> = Vec.new<WorkerWorktree>()
+        let report_lines: Vec<str> = Vec.new<str>()
+        let merged_cnt: u64 = 0u64
+        let conflict_cnt: u64 = 0u64
+        for wt in worktrees.entries {
+            let match_target: bool = filter.is_empty() || filter == "all" || filter == wt.worker_id || filter == wt.branch
+            if !match_target {
+                remaining.push(wt.clone())
+                continue
+            }
+            let mo: MergeOutcome = merge_worktree_branch(repo_root, wt, true)
+            if mo.merged {
+                merged_cnt += 1u64
+                report_lines.push("${mo.worker_id} (${mo.branch}): OK — ${mo.detail}")
+            } else {
+                conflict_cnt += 1u64
+                remaining.push(wt.clone())
+                report_lines.push("${mo.worker_id} (${mo.branch}): CONFLICT — ${mo.detail}")
+            }
+        }
+        worktrees.entries = move remaining
+        let body_txt: str = std.text.join(report_lines, "\n")
+        let card = tia_tui.TimelineItem {
+            kind: if conflict_cnt > 0u64 { "error" } else { "diff" },
+            title: "Swarm Merge ($merged_cnt merged, $conflict_cnt conflict)",
+            body: body_txt,
+            badge: if conflict_cnt > 0u64 { "CONFLICT" } else { "MERGED" },
+            is_error: conflict_cnt > 0u64,
+            diff_lines: Vec.new<str>(),
+        }
+        let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+            active_branch: dag.active_branch.clone(),
+            branches: dag_branch_list(dag),
+            items: [card],
+            replace_items: false,
+            toast: "Swarm merge: $merged_cnt merged, $conflict_cnt conflict(s)",
+            session_path: session_path.clone(),
+        })
+        let _ = waker.wake()
+        return true
+    }
     if cmd == "swarm" {
-        let tasks: Vec<SwarmTask> = parse_swarm_slash_arg(arg)
+        let (flag_iso, tasks): (bool, Vec<SwarmTask>) = parse_swarm_slash_with_flags(arg)
         if tasks.is_empty() {
             let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
                 active_branch: dag.active_branch.clone(),
                 branches: dag_branch_list(dag),
                 items: [],
                 replace_items: false,
-                toast: "usage: /swarm role1: task 1 | role2: task 2",
+                toast: "usage: /swarm [--isolated] role1: task 1 | role2: task 2",
                 session_path: session_path.clone(),
             })
             let _ = waker.wake()
             return true
         }
+        let use_iso: bool = swarm_cfg.isolated || flag_iso
+        let run_cfg = SwarmSpawnConfig {
+            exe_path: swarm_cfg.exe_path.clone(),
+            model: swarm_cfg.model.clone(),
+            base_url: swarm_cfg.base_url.clone(),
+            protocol: swarm_cfg.protocol.clone(),
+            plugin_path: swarm_cfg.plugin_path.clone(),
+            mock: swarm_cfg.mock,
+            isolated: use_iso,
+            timeout_ms: swarm_cfg.timeout_ms,
+        }
         let swarm_cancelled: bool = false
+        let mode_lbl: str = if use_iso { "isolated worktree" } else { "shared" }
         let allowed_swarm: bool = request_single_approval(
             mut policy_gate,
             "swarm_delegate",
-            "spawn ${tasks.len()} parallel tia --rpc worker(s)",
+            "spawn ${tasks.len()} parallel $mode_lbl tia --rpc worker(s)",
             arg,
             inbox,
             ctrl_ch,
@@ -380,10 +507,13 @@ priv fn handle_tui_slash(
         let rep: SwarmReport = execute_swarm_parallel(
             swarm_counter,
             tasks.view_of(),
-            swarm_cfg,
+            run_cfg,
             inbox,
             waker,
         )
+        for wt in rep.worktrees {
+            worktrees.entries.push(wt.clone())
+        }
         let summary: str = format_swarm_report(rep)
         let turn_id: u64 = dag.nodes.len() + 1u64
         let _ = tia_core.append(mut dag, tia_core.message_text(.User, raw, false), turn_id)
@@ -722,6 +852,7 @@ priv struct TuiRunOpts {
     skill_path: str,
     mcp_specs: Vec<str>,
     policy_mode: PolicyMode,
+    isolated_swarm: bool,
 }
 
 priv fn run_tui_streaming(
@@ -735,6 +866,7 @@ priv fn run_tui_streaming(
     let skill_path: str = run_opts.skill_path
     let mcp_specs: Vec<str> = run_opts.mcp_specs
     let policy_mode: PolicyMode = run_opts.policy_mode
+    let isolated_swarm: bool = run_opts.isolated_swarm
 
     let loaded_dag: Option<tia_core.SessionDag> = if fresh_session {
         .None
@@ -881,6 +1013,7 @@ priv fn run_tui_streaming(
             let swarm_counter: u64 = 0u64
             let checkpoints: CheckpointManager = CheckpointManager.new()
             let policy_gate: PolicyGate = PolicyGate.new(policy_mode)
+            let worktrees: WorktreeRegistry = WorktreeRegistry.new()
             let wire_str: str = match prov_copy.protocol {
                 .AnthropicMessages => "anthropic",
                 _ => "openai",
@@ -892,6 +1025,7 @@ priv fn run_tui_streaming(
                 protocol: wire_str,
                 plugin_path: ppath_copy.clone(),
                 mock: prov_copy.protocol is .Mock,
+                isolated: isolated_swarm,
                 timeout_ms: 90000u64,
             }
             loop {
@@ -905,7 +1039,7 @@ priv fn run_tui_streaming(
                     skill_count: skill_count,
                     instruction_count: instruction_count,
                 }
-                if handle_tui_slash(mut work_dag, reg, mcp_reg, mut plugins, skills, mut checkpoints, mut policy_gate, mut swarm_counter, swarm_cfg, slash_ctx, next_prompt, inbox, ctrl_ch, waker_sse) {
+                if handle_tui_slash(mut work_dag, reg, mcp_reg, mut plugins, skills, mut checkpoints, mut policy_gate, mut worktrees, mut swarm_counter, swarm_cfg, slash_ctx, next_prompt, inbox, ctrl_ch, waker_sse) {
                     continue
                 }
                 // Clear any stale cancel signals before starting a new turn
@@ -1097,7 +1231,7 @@ priv fn run_tui_streaming(
                                         }
                                     }
                                     for sc in swarm_calls {
-                                        let stasks: Vec<SwarmTask> = parse_swarm_tool_args(sc.arguments_json)
+                                        let (req_iso, stasks): (bool, Vec<SwarmTask>) = parse_swarm_tool_args_with_flags(sc.arguments_json)
                                         let sres: tia_core.ToolResult = if stasks.is_empty() {
                                             tia_core.ToolResult {
                                                 call_id: sc.id.clone(),
@@ -1109,13 +1243,26 @@ priv fn run_tui_streaming(
                                             }
                                         } else {
                                             swarm_counter += 1u64
+                                            let run_scfg = SwarmSpawnConfig {
+                                                exe_path: swarm_cfg.exe_path.clone(),
+                                                model: swarm_cfg.model.clone(),
+                                                base_url: swarm_cfg.base_url.clone(),
+                                                protocol: swarm_cfg.protocol.clone(),
+                                                plugin_path: swarm_cfg.plugin_path.clone(),
+                                                mock: swarm_cfg.mock,
+                                                isolated: swarm_cfg.isolated || req_iso,
+                                                timeout_ms: swarm_cfg.timeout_ms,
+                                            }
                                             let rep: SwarmReport = execute_swarm_parallel(
                                                 swarm_counter,
                                                 stasks.view_of(),
-                                                swarm_cfg,
+                                                run_scfg,
                                                 inbox,
                                                 waker_sse,
                                             )
+                                            for wt in rep.worktrees {
+                                                worktrees.entries.push(wt.clone())
+                                            }
                                             tia_core.ToolResult {
                                                 call_id: sc.id.clone(),
                                                 tool_name: "swarm_delegate",
@@ -1300,6 +1447,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let skill_path: str = ""
         let mcp_specs: Vec<str> = Vec.new<str>()
         let policy_mode: PolicyMode = PolicyMode.Full
+        let isolated_swarm: bool = false
         let session_path: str = default_session_path()
         let fresh_session: bool = false
 
@@ -1383,6 +1531,8 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                         return 2u8
                     }
                 }
+            } else if a == "--isolated" {
+                isolated_swarm = true
             } else if a == "--session" {
                 if i + 1u64 < args.len() {
                     i += 1u64
@@ -1440,6 +1590,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 skill_path: skill_path,
                 mcp_specs: move mcp_specs,
                 policy_mode: policy_mode,
+                isolated_swarm: isolated_swarm,
             }
             return run_tui_streaming(provider, ropts)
         }

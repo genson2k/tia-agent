@@ -20,6 +20,7 @@ pub struct SwarmSpawnConfig {
     pub protocol: str,
     pub plugin_path: str,
     pub mock: bool,
+    pub isolated: bool,
     pub timeout_ms: u64,
 }
 
@@ -33,6 +34,7 @@ pub struct SwarmWorkerResult {
     pub waves: u64,
     pub tools: u64,
     pub elapsed_ms: u64,
+    pub worktree_branch: str,
 }
 
 /// Full summary of a parallel sub-agent swarm execution.
@@ -40,6 +42,7 @@ pub struct SwarmWorkerResult {
 pub struct SwarmReport {
     pub swarm_id: u64,
     pub results: Vec<SwarmWorkerResult>,
+    pub worktrees: Vec<WorkerWorktree>,
     pub succeeded: u64,
     pub failed: u64,
     pub total_ms: u64,
@@ -50,8 +53,8 @@ pub struct SwarmReport {
 pub fn swarm_delegate_tool_spec() -> tia_core.ToolSpec {
     tia_core.ToolSpec {
         name: "swarm_delegate",
-        description: "Spawn parallel tia --rpc sub-agent workers to execute independent research, audit, or coding tasks concurrently and return aggregated results.",
-        parameters_schema_json: r#"{"type":"object","properties":{"tasks":{"type":"array","description":"Independent worker tasks to run in parallel","items":{"type":"object","properties":{"role":{"type":"string","description":"Short worker role name (e.g. auditor, researcher, tester)"},"prompt":{"type":"string","description":"Self-contained task prompt for this worker"}},"required":["prompt"]}}},"required":["tasks"]}"#,
+        description: "Spawn parallel tia --rpc sub-agent workers to execute independent research, audit, or coding tasks concurrently (optionally each in its own isolated git worktree) and return aggregated results.",
+        parameters_schema_json: r#"{"type":"object","properties":{"isolated":{"type":"boolean","description":"Run each worker in its own isolated git worktree branch"},"tasks":{"type":"array","description":"Independent worker tasks to run in parallel","items":{"type":"object","properties":{"role":{"type":"string","description":"Short worker role name (e.g. auditor, researcher, tester)"},"prompt":{"type":"string","description":"Self-contained task prompt for this worker"}},"required":["prompt"]}}},"required":["tasks"]}"#,
         required_cap: tia_core.Capability.ProcessExec,
         is_dynamic: false,
     }
@@ -65,6 +68,21 @@ priv fn truncate_preview(text: str, max_bytes: u64) -> str {
         let cut: u64 = single.floor_char_boundary(max_bytes)
         "${single[0..cut]}…"
     }
+}
+
+/// Parse `/swarm [--isolated] <role: prompt> | <role: prompt> ...` into `(isolated_flag, tasks)`.
+pub fn parse_swarm_slash_with_flags(raw: str) -> (bool, Vec<SwarmTask>) {
+    let trimmed: str = raw.trim().clone()
+    let isolated: bool = false
+    let rest: str = trimmed
+    if rest.starts_with("--isolated ") {
+        isolated = true
+        rest = rest[11..rest.len()].trim().clone()
+    } else if rest == "--isolated" {
+        isolated = true
+        rest = ""
+    }
+    (isolated, parse_swarm_slash_arg(rest))
 }
 
 /// Parse `/swarm <role: prompt> | <role: prompt> ...` into structured `SwarmTask`s.
@@ -96,6 +114,20 @@ pub fn parse_swarm_slash_arg(raw: str) -> Vec<SwarmTask> {
         idx += 1u64
     }
     out
+}
+
+/// Parse JSON arguments of `swarm_delegate` (`{"isolated":bool,"tasks":[...]}`).
+pub fn parse_swarm_tool_args_with_flags(args_json: str) -> (bool, Vec<SwarmTask>) {
+    let iso: bool = false
+    let parsed: Result<std.json.Value, std.json.Bad> = try std.json.Value.parse(args_json.trim())
+    if parsed is .Ok(.Object { keys, values }) {
+        for ki in 0..keys.len() {
+            if keys[ki] == "isolated" && values[ki] is .Bool { value: b } {
+                iso = b
+            }
+        }
+    }
+    (iso, parse_swarm_tool_args(args_json))
 }
 
 /// Parse JSON arguments of `swarm_delegate` (`{"tasks":[{"role":...,"prompt":...}]}`).
@@ -206,6 +238,7 @@ pub fn parse_rpc_worker_output(
                 waves: waves,
                 tools: tools,
                 elapsed_ms: elapsed_ms,
+                worktree_branch: "",
             }
         }
         if cursor_opt_str(c, "error") is .Some(err_msg) {
@@ -217,6 +250,7 @@ pub fn parse_rpc_worker_output(
                 waves: 0u64,
                 tools: 0u64,
                 elapsed_ms: elapsed_ms,
+                worktree_branch: "",
             }
         }
     }
@@ -232,17 +266,22 @@ pub fn parse_rpc_worker_output(
         waves: 0u64,
         tools: 0u64,
         elapsed_ms: elapsed_ms,
+        worktree_branch: "",
     }
 }
 
-/// Spawn one isolated `tia --rpc` child process, stream its NDJSON prompt over stdin,
-/// and reap it cleanly via Blood's linear `std.sys.PipeChild`.
+/// Spawn one isolated `tia --rpc` child process (optionally inside `work_dir`), stream its
+/// NDJSON prompt over stdin, and reap it cleanly via Blood's linear `std.sys.PipeChild`.
 pub fn run_rpc_worker_proc(
     cfg: SwarmSpawnConfig,
     task: SwarmTask,
+    work_dir: str,
 ) -> SwarmWorkerResult needs { std.sys.Process } {
     let t0: u64 = std.perf.now_ns()
     let cmd: std.sys.Command = std.sys.command(cfg.exe_path)
+    if !work_dir.is_empty() {
+        cmd.cwd = work_dir.clone()
+    }
     std.sys.arg(mut cmd, "--rpc")
     if cfg.mock {
         std.sys.arg(mut cmd, "--mock")
@@ -278,6 +317,7 @@ pub fn run_rpc_worker_proc(
                 waves: 0u64,
                 tools: 0u64,
                 elapsed_ms: dt,
+                worktree_branch: "",
             }
         },
     }
@@ -298,6 +338,7 @@ pub fn run_rpc_worker_proc(
                 waves: 0u64,
                 tools: 0u64,
                 elapsed_ms: dt,
+                worktree_branch: "",
             }
         },
         .Ok(_) => (),
@@ -315,6 +356,7 @@ pub fn run_rpc_worker_proc(
             waves: 0u64,
             tools: 0u64,
             elapsed_ms: dt_ms,
+            worktree_branch: "",
         },
     }
 }
@@ -324,7 +366,8 @@ pub fn format_swarm_report(report: SwarmReport) -> str {
     let out: str = "Swarm #${report.swarm_id} (${report.succeeded}/${report.results.len()} ok · ${report.total_ms}ms):"
     for r in report.results {
         let tag: str = if r.ok { "OK" } else { "ERR" }
-        out.push("\n[${r.worker_id}:${r.role} $tag · ${r.tools} tools · ${r.elapsed_ms}ms] ${r.reply}")
+        let br: str = if r.worktree_branch.is_empty() { "" } else { " · branch:${r.worktree_branch}" }
+        out.push("\n[${r.worker_id}:${r.role} $tag · ${r.tools} tools · ${r.elapsed_ms}ms${br}] ${r.reply}")
     }
     out
 }
@@ -337,24 +380,55 @@ pub fn resolve_self_exe() -> str needs { std.sys.Process } {
     }
 }
 
+priv struct ParallelWorkerRun {
+    res: SwarmWorkerResult,
+    wt: Option<WorkerWorktree>,
+}
+
 /// Orchestrate `tasks` concurrently as parallel `tia --rpc` child processes via `std.tasks.for_n_bounded`,
-/// streaming live worker status updates and result cards to the Cyber-Neon TUI.
+/// optionally provisioning an isolated `git worktree` per worker (`cfg.isolated`) and auto-committing
+/// each worker's changes onto `tia/swarm-<id>-<worker>` for `/branch-diff` and `/swarm-merge`.
 pub fn execute_swarm_parallel(
     swarm_id: u64,
     tasks: [SwarmTask],
     cfg: SwarmSpawnConfig,
     inbox: std.sync.Channel<tia_tui.TuiMsg>,
     waker: terminal.Waker,
-) -> SwarmReport needs { std.tasks.Tasks, std.sys.Process, terminal.TermWakeSys } {
+) -> SwarmReport needs { std.tasks.Tasks, std.sys.Process, std.sys.Fs, terminal.TermWakeSys } {
     let n: u64 = tasks.len()
     let t_start: u64 = std.perf.now_ns()
+
+    // Pre-create isolated git worktrees sequentially (git index/refs lock safety) when requested
+    let pre_wts: Vec<Option<WorkerWorktree>> = Vec.with_capacity<Option<WorkerWorktree>>(n)
+    let repo_root_opt: Option<str> = if cfg.isolated { git_repo_root(".") } else { .None }
+    for i in 0..n {
+        let t: SwarmTask = tasks[i]
+        let wt_opt: Option<WorkerWorktree> = match repo_root_opt {
+            .Some(root) => match create_worker_worktree(WorktreeSpec {
+                repo_root: root.clone(),
+                swarm_id: swarm_id,
+                worker_id: t.worker_id.clone(),
+                role: t.role.clone(),
+            }) {
+                .Ok(w) => .Some(move w),
+                .Err(_) => .None,
+            },
+            .None => .None,
+        }
+        pre_wts.push(move wt_opt)
+    }
+
     let views: Vec<tia_tui.SwarmWorkerView> = Vec.with_capacity<tia_tui.SwarmWorkerView>(n)
     for i in 0..n {
         let t: SwarmTask = tasks[i]
+        let iso_tag: str = match pre_wts[i] {
+            .Some(w) => "[wt:${w.branch}] ",
+            .None => "",
+        }
         views.push(tia_tui.SwarmWorkerView {
             worker_id: t.worker_id.clone(),
             role: t.role.clone(),
-            prompt_preview: truncate_preview(t.prompt, 44u64),
+            prompt_preview: "${iso_tag}${truncate_preview(t.prompt, 40u64)}",
             status: "RUNNING",
             tools_used: 0u64,
             elapsed_ms: 0u64,
@@ -367,12 +441,36 @@ pub fn execute_swarm_parallel(
     })
     let _ = waker.wake()
 
-    let results: Vec<SwarmWorkerResult> = if n > 0u64 {
-        std.tasks.for_n_bounded<SwarmWorkerResult>(n, 4u64, |i: u64| -> SwarmWorkerResult {
+    let runs: Vec<ParallelWorkerRun> = if n > 0u64 {
+        std.tasks.for_n_bounded<ParallelWorkerRun>(n, 4u64, |i: u64| -> ParallelWorkerRun {
             let task: SwarmTask = tasks[i].clone()
-            let res: SwarmWorkerResult = run_rpc_worker_proc(cfg, task)
+            let wt_opt: Option<WorkerWorktree> = pre_wts[i].clone()
+            let work_dir: str = match wt_opt {
+                .Some(w) => w.path.clone(),
+                .None => "",
+            }
+            let res: SwarmWorkerResult = run_rpc_worker_proc(cfg, task, work_dir)
+            let final_wt: Option<WorkerWorktree> = match wt_opt {
+                .Some(w) => {
+                    let w_mut: WorkerWorktree = w.clone()
+                    match commit_worktree_changes(mut w_mut) {
+                        .Ok((did_commit, sha)) => {
+                            res.worktree_branch = if did_commit { "${w_mut.branch}@$sha" } else { "${w_mut.branch}(clean)" }
+                        },
+                        .Err(_) => {
+                            res.worktree_branch = w_mut.branch.clone()
+                        },
+                    }
+                    .Some(move w_mut)
+                },
+                .None => .None,
+            }
             let st: str = if res.ok { "DONE" } else { "ERR" }
-            let snip: str = truncate_preview(res.reply, 46u64)
+            let snip: str = if !res.worktree_branch.is_empty() {
+                "[${res.worktree_branch}] ${truncate_preview(res.reply, 34u64)}"
+            } else {
+                truncate_preview(res.reply, 46u64)
+            }
             let _ = inbox.send(tia_tui.TuiMsg.SwarmWorkerUpdate {
                 worker_id: res.worker_id.clone(),
                 status: st,
@@ -386,34 +484,42 @@ pub fn execute_swarm_parallel(
             } else {
                 res.reply.clone()
             }
+            let wt_suffix: str = if res.worktree_branch.is_empty() { "" } else { " · ${res.worktree_branch}" }
             let _ = inbox.send(tia_tui.TuiMsg.ToolCardAdd {
                 kind: if res.ok { "plugin" } else { "error" },
-                title: "Swarm #${swarm_id} · ${res.worker_id}:${res.role} (${res.tools} tools · ${res.elapsed_ms}ms)",
+                title: "Swarm #${swarm_id} · ${res.worker_id}:${res.role} (${res.tools} tools · ${res.elapsed_ms}ms${wt_suffix})",
                 body: body,
                 badge: if res.ok { "SWARM" } else { "ERR" },
                 is_error: !res.ok,
                 diff_lines: Vec.new<str>(),
             })
             let _ = waker.wake()
-            res
+            ParallelWorkerRun { res: move res, wt: move final_wt }
         })
     } else {
-        Vec.new<SwarmWorkerResult>()
+        Vec.new<ParallelWorkerRun>()
     }
 
+    let results: Vec<SwarmWorkerResult> = Vec.with_capacity<SwarmWorkerResult>(runs.len())
+    let created_wts: Vec<WorkerWorktree> = Vec.new<WorkerWorktree>()
     let succeeded: u64 = 0u64
     let failed: u64 = 0u64
-    for r in results {
-        if r.ok {
+    for run in runs {
+        if run.res.ok {
             succeeded += 1u64
         } else {
             failed += 1u64
+        }
+        results.push(run.res.clone())
+        if run.wt is .Some(w) {
+            created_wts.push(w.clone())
         }
     }
     let total_ms: u64 = (std.perf.now_ns() - t_start) / 1000000u64
     SwarmReport {
         swarm_id: swarm_id,
         results: move results,
+        worktrees: move created_wts,
         succeeded: succeeded,
         failed: failed,
         total_ms: total_ms,

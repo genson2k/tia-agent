@@ -67,9 +67,27 @@ pub fn builtin_slash_suggestions() -> Vec<SlashSuggestion> {
     let out: Vec<SlashSuggestion> = Vec.with_capacity<SlashSuggestion>(12u64)
     out.push(SlashSuggestion {
         name: "/swarm",
-        usage: "/swarm <task1> | <task2>",
-        description: "Spawn parallel tia --rpc sub-agent workers live in TUI",
+        usage: "/swarm [--isolated] <task1> | <task2>",
+        description: "Spawn parallel tia --rpc workers (--isolated = git worktrees)",
         needs_arg: true,
+    })
+    out.push(SlashSuggestion {
+        name: "/swarm-merge",
+        usage: "/swarm-merge [worker_id|all]",
+        description: "Merge isolated swarm worktree branch(es) into current branch",
+        needs_arg: false,
+    })
+    out.push(SlashSuggestion {
+        name: "/diff",
+        usage: "/diff",
+        description: "Show live Git working-tree diff card with staggered hunks",
+        needs_arg: false,
+    })
+    out.push(SlashSuggestion {
+        name: "/branch-diff",
+        usage: "/branch-diff [branch]",
+        description: "Compare isolated swarm or Git branch against HEAD via LCA",
+        needs_arg: false,
     })
     out.push(SlashSuggestion {
         name: "/swarm-clear",

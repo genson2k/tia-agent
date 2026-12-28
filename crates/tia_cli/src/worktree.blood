@@ -1,0 +1,266 @@
+namespace tia_cli
+
+// ============================================================================
+// Git Worktree Isolation & Live Diff / Branch-Diff / Merge Manager
+// ============================================================================
+
+/// One isolated Git worktree checked out for a parallel swarm worker.
+@derive(Eq, Show)
+pub struct WorkerWorktree {
+    pub worker_id: str,
+    pub role: str,
+    pub branch: str,
+    pub path: str,
+    pub base_commit: str,
+    pub committed: bool,
+}
+
+/// Request parameters for provisioning a worker's isolated Git worktree.
+pub struct WorktreeSpec {
+    pub repo_root: str,
+    pub swarm_id: u64,
+    pub worker_id: str,
+    pub role: str,
+}
+
+/// Result of merging an isolated swarm worker branch back into the main branch.
+@derive(Eq, Show)
+pub struct MergeOutcome {
+    pub worker_id: str,
+    pub branch: str,
+    pub merged: bool,
+    pub detail: str,
+}
+
+/// Tracks active isolated swarm worktrees for `/branch-diff` and `/swarm-merge`.
+pub struct WorktreeRegistry {
+    pub entries: Vec<WorkerWorktree>,
+}
+
+pub fn WorktreeRegistry.new() -> WorktreeRegistry {
+    WorktreeRegistry {
+        entries: Vec.new<WorkerWorktree>(),
+    }
+}
+
+/// Run a `git` subcommand in `cwd` (empty = current directory) and return trimmed stdout or error.
+pub fn git_run_in(cwd: str, args: [str]) -> Result<str, str> needs { std.sys.Process } {
+    let cmd: std.sys.Command = std.sys.command("git")
+    if !cwd.is_empty() {
+        cmd.cwd = cwd.clone()
+    }
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    let out: std.sys.Output = match try std.sys.Process.run_status(cmd) {
+        .Ok(o) => o,
+        .Err(e) => return .Err("git exec error: $e"),
+    }
+    let ok: bool = match out.status {
+        .Code { code } => code == 0u8,
+        _ => false,
+    }
+    if ok {
+        .Ok(out.stdout.trim().clone())
+    } else {
+        let err_txt: str = if !out.stderr.trim().is_empty() {
+            out.stderr.trim().clone()
+        } else {
+            out.stdout.trim().clone()
+        }
+        .Err(err_txt)
+    }
+}
+
+/// Return the Git repository top-level directory for `dir`, or `.None` if not inside a Git repo.
+pub fn git_repo_root(dir: str) -> Option<str> needs { std.sys.Process } {
+    match git_run_in(dir, ["rev-parse", "--show-toplevel"]) {
+        .Ok(root) => if root.is_empty() { .None } else { .Some(root) },
+        .Err(_) => .None,
+    }
+}
+
+/// Return current Git branch name (or short HEAD when detached).
+pub fn current_git_branch(dir: str) -> str needs { std.sys.Process } {
+    match git_run_in(dir, ["rev-parse", "--abbrev-ref", "HEAD"]) {
+        .Ok(b) => if b.is_empty() { "HEAD" } else { b },
+        .Err(_) => "no-git",
+    }
+}
+
+/// Create an isolated Git worktree and branch `tia/swarm-<id>-<worker>` from current `HEAD`.
+pub fn create_worker_worktree(
+    spec: WorktreeSpec,
+) -> Result<WorkerWorktree, str> needs { std.sys.Process, std.sys.Fs } {
+    let wt_base: str = "${spec.repo_root}/.git/tia-worktrees"
+    match try std.sys.Fs.make_dir_all(wt_base) {
+        .Ok(_) => (),
+        .Err(e) => return .Err("mkdir $wt_base failed: $e"),
+    }
+    let base_sha: str = match git_run_in(spec.repo_root, ["rev-parse", "--short", "HEAD"]) {
+        .Ok(s) => s,
+        .Err(e) => return .Err("git HEAD unavailable (commit at least once): $e"),
+    }
+    let _ = git_run_in(spec.repo_root, ["worktree", "prune"])
+    let branch: str = "tia/swarm-${spec.swarm_id}-${spec.worker_id}"
+    let wt_path: str = "$wt_base/swarm-${spec.swarm_id}-${spec.worker_id}"
+    // Clean any leftover worktree/branch from an aborted previous run with the same id
+    let _ = git_run_in(spec.repo_root, ["worktree", "remove", "--force", wt_path.clone()])
+    let _ = git_run_in(spec.repo_root, ["branch", "-D", branch.clone()])
+    match git_run_in(spec.repo_root, ["worktree", "add", "-b", branch.clone(), wt_path.clone(), "HEAD"]) {
+        .Ok(_) => .Ok(WorkerWorktree {
+            worker_id: spec.worker_id.clone(),
+            role: spec.role.clone(),
+            branch: branch,
+            path: wt_path,
+            base_commit: base_sha,
+            committed: false,
+        }),
+        .Err(e) => .Err("git worktree add failed: $e"),
+    }
+}
+
+/// Stage and commit any file modifications made inside `wt.path` onto its isolated branch.
+/// Returns `.Ok((true, sha))` if changes were committed, `.Ok((false, "clean"))` if untouched.
+pub fn commit_worktree_changes(
+    mut wt: WorkerWorktree,
+) -> Result<(bool, str), str> needs { std.sys.Process } {
+    let st: str = match git_run_in(wt.path, ["status", "--porcelain"]) {
+        .Ok(s) => s,
+        .Err(e) => return .Err(e),
+    }
+    if st.is_empty() {
+        return .Ok((false, "clean"))
+    }
+    match git_run_in(wt.path, ["add", "-A"]) {
+        .Ok(_) => (),
+        .Err(e) => return .Err(e),
+    }
+    let msg: str = "tia(swarm): ${wt.worker_id}:${wt.role}"
+    match git_run_in(
+        wt.path,
+        ["-c", "user.name=tia-swarm", "-c", "user.email=tia@local", "commit", "-m", msg],
+    ) {
+        .Ok(_) => {
+            wt.committed = true
+            let sha: str = match git_run_in(wt.path, ["rev-parse", "--short", "HEAD"]) {
+                .Ok(s) => s,
+                .Err(_) => "committed",
+            }
+            .Ok((true, sha))
+        },
+        .Err(e) => .Err("worktree commit failed: $e"),
+    }
+}
+
+priv fn cap_diff_lines(raw_diff: str, max_lines: u64) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    let lines: Vec<str> = raw_diff.lines()
+    let limit: u64 = if lines.len() > max_lines { max_lines } else { lines.len() }
+    for i in 0..limit {
+        out.push(lines[i].clone())
+    }
+    if lines.len() > max_lines {
+        out.push("... (${lines.len() - max_lines} more diff lines)")
+    }
+    out
+}
+
+/// Inspect live working-tree changes (`git status --short` + `git diff HEAD`) for `/diff`.
+pub fn diff_working_tree(cwd: str) -> (str, Vec<str>) needs { std.sys.Process } {
+    let branch: str = current_git_branch(cwd)
+    let st: str = match git_run_in(cwd, ["status", "--short"]) {
+        .Ok(s) => s,
+        .Err(e) => return ("git error: $e", Vec.new<str>()),
+    }
+    let diff_raw: str = match git_run_in(cwd, ["diff", "HEAD"]) {
+        .Ok(d) => d,
+        .Err(_) => "",
+    }
+    if st.is_empty() && diff_raw.is_empty() {
+        return ("Working tree clean on $branch", Vec.new<str>())
+    }
+    let stat: str = match git_run_in(cwd, ["diff", "--stat", "HEAD"]) {
+        .Ok(s) => s,
+        .Err(_) => "",
+    }
+    let header: str = if stat.is_empty() {
+        "branch: $branch\n$st"
+    } else {
+        "branch: $branch\n$st\n$stat"
+    }
+    (header, cap_diff_lines(diff_raw, 40u64))
+}
+
+/// Compare `target_branch` against current `HEAD` using their Git Lowest Common Ancestor (`merge-base`).
+pub fn diff_branch_lca(cwd: str, target_branch: str) -> (str, Vec<str>) needs { std.sys.Process } {
+    let cur: str = current_git_branch(cwd)
+    let lca: str = match git_run_in(cwd, ["merge-base", "HEAD", target_branch.clone()]) {
+        .Ok(s) => s,
+        .Err(e) => return ("cannot compute merge-base for $target_branch: $e", Vec.new<str>()),
+    }
+    let range: str = "${lca}..${target_branch}"
+    let stat: str = match git_run_in(cwd, ["diff", "--stat", range.clone()]) {
+        .Ok(s) => s,
+        .Err(e) => return ("git diff failed: $e", Vec.new<str>()),
+    }
+    let patch: str = match git_run_in(cwd, ["diff", range.clone()]) {
+        .Ok(p) => p,
+        .Err(_) => "",
+    }
+    let lca_short: str = if lca.len() > 7u64 { lca[0..7u64].clone() } else { lca }
+    let summary: str = if stat.is_empty() {
+        "$cur ↔ $target_branch (LCA $lca_short): no diff"
+    } else {
+        "$cur ↔ $target_branch (LCA $lca_short)\n$stat"
+    }
+    (summary, cap_diff_lines(patch, 40u64))
+}
+
+/// Merge an isolated swarm worker branch back into the current branch of `repo_root`.
+/// Aborts cleanly on conflict and optionally cleans up the temporary worktree + branch on success.
+pub fn merge_worktree_branch(
+    repo_root: str,
+    wt: WorkerWorktree,
+    cleanup: bool,
+) -> MergeOutcome needs { std.sys.Process } {
+    if !wt.committed {
+        if cleanup {
+            let _ = git_run_in(repo_root, ["worktree", "remove", "--force", wt.path.clone()])
+            let _ = git_run_in(repo_root, ["branch", "-D", wt.branch.clone()])
+        }
+        return MergeOutcome {
+            worker_id: wt.worker_id.clone(),
+            branch: wt.branch.clone(),
+            merged: true,
+            detail: "no file changes (cleaned up)",
+        }
+    }
+    match git_run_in(
+        repo_root,
+        ["-c", "user.name=tia-swarm", "-c", "user.email=tia@local", "merge", "--no-edit", wt.branch.clone()],
+    ) {
+        .Ok(out) => {
+            if cleanup {
+                let _ = git_run_in(repo_root, ["worktree", "remove", "--force", wt.path.clone()])
+                let _ = git_run_in(repo_root, ["branch", "-d", wt.branch.clone()])
+            }
+            let detail: str = if out.is_empty() { "merged cleanly" } else { out }
+            MergeOutcome {
+                worker_id: wt.worker_id.clone(),
+                branch: wt.branch.clone(),
+                merged: true,
+                detail: detail,
+            }
+        },
+        .Err(e) => {
+            let _ = git_run_in(repo_root, ["merge", "--abort"])
+            MergeOutcome {
+                worker_id: wt.worker_id.clone(),
+                branch: wt.branch.clone(),
+                merged: false,
+                detail: "merge conflict (aborted cleanly): $e",
+            }
+        },
+    }
+}

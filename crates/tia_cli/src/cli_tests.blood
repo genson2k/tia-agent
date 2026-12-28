@@ -577,6 +577,7 @@ test "swarm parser, NDJSON stdin/stdout codec, and delegate tool spec work deter
     let rep = SwarmReport {
         swarm_id: 1u64,
         results: [parsed_ok],
+        worktrees: Vec.new<WorkerWorktree>(),
         succeeded: 1u64,
         failed: 0u64,
         total_ms: 125u64,
@@ -704,5 +705,66 @@ test "PolicyGate classifies risks, enforces supervised/auto/full modes, and proc
         let _ = ctrl.send(tia_tui.TuiControl.CancelTurn)
         assert poll_turn_cancelled(mut g_sup, ctrl, mut cancelled)
         assert cancelled
+    }
+}
+
+test "isolated git worktree lifecycle: create 2 parallel worktrees, commit, LCA branch-diff, and merge cleanly" {
+    let (iso_flag, iso_tasks) = parse_swarm_slash_with_flags("--isolated w_a: edit a.txt | w_b: edit b.txt")
+    assert iso_flag
+    assert iso_tasks.len() == 2u64
+    let (tool_iso, tool_tasks) = parse_swarm_tool_args_with_flags(
+        r#"{"isolated":true,"tasks":[{"role":"a","prompt":"x"}]}"#,
+    )
+    assert tool_iso && tool_tasks.len() == 1u64
+
+    provide { std.sys.Host } {
+        let tmp_repo: str = "/tmp/tia-wt-unit-test-${std.perf.now_ns()}"
+        std.sys.Fs.make_dir_all(tmp_repo)?
+        let _ = git_run_in(tmp_repo, ["init", "-b", "main"])
+        std.sys.write_text("$tmp_repo/base.txt", "base=1\n")?
+        let _ = git_run_in(tmp_repo, ["add", "-A"])
+        let _ = git_run_in(tmp_repo, ["-c", "user.name=test", "-c", "user.email=test@local", "commit", "-m", "init"])
+
+        // Create 2 isolated worktrees
+        let wt1_res = create_worker_worktree(WorktreeSpec { repo_root: tmp_repo.clone(), swarm_id: 1u64, worker_id: "w1", role: "alpha" })
+        assert wt1_res is .Ok(_)
+        let .Ok(wt1) = wt1_res else { assert false; return }
+        let wt2_res = create_worker_worktree(WorktreeSpec { repo_root: tmp_repo.clone(), swarm_id: 1u64, worker_id: "w2", role: "beta" })
+        assert wt2_res is .Ok(_)
+        let .Ok(wt2) = wt2_res else { assert false; return }
+
+        // Each worker writes a disjoint file inside its own worktree
+        std.sys.write_text("${wt1.path}/alpha.txt", "from w1\n")?
+        std.sys.write_text("${wt2.path}/beta.txt", "from w2\n")?
+        let c1 = commit_worktree_changes(mut wt1)
+        let c2 = commit_worktree_changes(mut wt2)
+        assert c1 is .Ok((true, _))
+        assert c2 is .Ok((true, _))
+
+        // Main worktree is still completely untouched!
+        assert !(std.sys.Fs.exists("$tmp_repo/alpha.txt")?)
+        assert !(std.sys.Fs.exists("$tmp_repo/beta.txt")?)
+
+        // LCA branch-diff sees alpha.txt on wt1.branch
+        let (b_sum, b_lines) = diff_branch_lca(tmp_repo, wt1.branch)
+        assert b_sum.contains("alpha.txt")
+        assert !b_lines.is_empty()
+
+        // Merge both branches back into main + cleanup worktrees
+        let m1: MergeOutcome = merge_worktree_branch(tmp_repo, wt1, true)
+        let m2: MergeOutcome = merge_worktree_branch(tmp_repo, wt2, true)
+        assert m1.merged && m2.merged
+        assert std.sys.Fs.read_text("$tmp_repo/alpha.txt")? == "from w1\n"
+        assert std.sys.Fs.read_text("$tmp_repo/beta.txt")? == "from w2\n"
+
+        // Live working-tree diff reports clean after merges
+        let (wt_sum, wt_lines) = diff_working_tree(tmp_repo)
+        assert wt_sum.contains("Working tree clean") && wt_lines.is_empty()
+
+        // Cleanup temp repo
+        let rm_cmd = std.sys.command("rm")
+        std.sys.arg(mut rm_cmd, "-rf")
+        std.sys.arg(mut rm_cmd, tmp_repo)
+        let _ = try std.sys.Process.run_status(rm_cmd)
     }
 }
