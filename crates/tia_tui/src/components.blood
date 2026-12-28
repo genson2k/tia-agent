@@ -44,6 +44,16 @@ pub struct SwarmWorkerView {
     pub snippet: str,
 }
 
+/// Interactive confirmation prompt shown when `--policy supervised|auto` gates a risky action.
+@derive(Eq, Show)
+pub struct ApprovalPrompt {
+    pub request_id: u64,
+    pub tool_name: str,
+    pub summary: str,
+    pub policy_mode: str,
+    pub risk_label: str,
+}
+
 /// Interactive slash-command suggestion rendered above the prompt composer.
 @derive(Eq, Show)
 pub struct SlashSuggestion {
@@ -66,6 +76,12 @@ pub fn builtin_slash_suggestions() -> Vec<SlashSuggestion> {
         usage: "/swarm-clear",
         description: "Dismiss the finished sub-agent swarm monitor panel",
         needs_arg: false,
+    })
+    out.push(SlashSuggestion {
+        name: "/policy",
+        usage: "/policy <supervised|auto|full>",
+        description: "Switch runtime approval policy gate live",
+        needs_arg: true,
     })
     out.push(SlashSuggestion {
         name: "/mcp",
@@ -1165,6 +1181,104 @@ pub fn draw_command_palette<Msg>(
                 }
                 v.on_click(on_pick(r))
             }
+        }
+    }
+}
+
+/// Draw the centered Cyber-Neon permission approval modal for `--policy supervised|auto`.
+pub fn draw_approval_modal<Msg>(
+    mut v: tui.View<Msg>,
+    prompt: ApprovalPrompt,
+    selected_idx: u64,
+    move on_allow_once: Msg,
+    move on_allow_always: Msg,
+    move on_deny: Msg,
+) {
+    let risk_col: tui.Color = if prompt.risk_label == "DANGER" || prompt.risk_label == "EXEC" {
+        neon_rose()
+    } else {
+        neon_amber()
+    }
+    let sel: u64 = if selected_idx > 2u64 { 0u64 } else { selected_idx }
+    tui.kit.modal(
+        mut v,
+        "approval_modal",
+        "Permission Required",
+        tui.Overlay {
+            width: .fixed(68u16),
+            height: .fixed(11u16),
+            anchor: .Center,
+            background: bg_elevated(),
+            border: .Rounded,
+            border_color: risk_col,
+            padding: .x(1),
+            backdrop: true,
+            backdrop_alpha: 160u8,
+        },
+    ) { mut v =>
+        v.row_keyed(
+            "approval_head",
+            tui.Box { width: .Fill, height: .fixed(1), gap: 1 },
+        ) { mut v =>
+            v.badge(
+                " ${prompt.risk_label} ",
+                tui.Style { foreground: bg_obsidian(), background: risk_col, bold: true },
+            )
+            v.badge(
+                " policy:${prompt.policy_mode} ",
+                tui.Style { foreground: bg_obsidian(), background: neon_magenta(), bold: true },
+            )
+            v.text(
+                prompt.tool_name,
+                tui.TextOptions { foreground: neon_cyan(), bold: true },
+            )
+        }
+        v.divider(tui.DividerOptions {
+            foreground: border_subtle(),
+            background: bg_elevated(),
+        })
+        v.text(
+            prompt.summary,
+            tui.TextOptions { foreground: ink_primary(), background: bg_elevated() },
+        )
+        v.text(
+            "Choose action (a=allow once · l=always allow tool · d/Esc=deny):",
+            tui.TextOptions { foreground: ink_muted(), background: bg_elevated(), dim: true },
+        )
+        v.row_keyed(
+            "approval_actions",
+            tui.Box { width: .Fill, height: .fixed(1), gap: 2 },
+        ) { mut v =>
+            let s0: bool = sel == 0u64
+            v.badge(
+                " [a] Allow once ",
+                tui.Style {
+                    foreground: if s0 { bg_obsidian() } else { neon_emerald() },
+                    background: if s0 { neon_emerald() } else { bg_surface() },
+                    bold: true,
+                },
+            )
+            v.on_click(move on_allow_once)
+            let s1: bool = sel == 1u64
+            v.badge(
+                " [l] Always allow ",
+                tui.Style {
+                    foreground: if s1 { bg_obsidian() } else { neon_cyan() },
+                    background: if s1 { neon_cyan() } else { bg_surface() },
+                    bold: true,
+                },
+            )
+            v.on_click(move on_allow_always)
+            let s2: bool = sel == 2u64
+            v.badge(
+                " [d] Deny (Esc) ",
+                tui.Style {
+                    foreground: if s2 { bg_obsidian() } else { neon_rose() },
+                    background: if s2 { neon_rose() } else { bg_surface() },
+                    bold: true,
+                },
+            )
+            v.on_click(move on_deny)
         }
     }
 }

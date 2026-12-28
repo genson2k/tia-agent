@@ -648,3 +648,61 @@ test "discover_project auto-loads TIA.md, AGENTS.md, .tia/plugins, .tia/skills, 
         assert expanded.contains("pub fn hello()")
     }
 }
+
+test "PolicyGate classifies risks, enforces supervised/auto/full modes, and processes TUI approval & cancel signals" {
+    assert PolicyMode.parse("supervised") == .Some(.Supervised)
+    assert PolicyMode.parse("auto") == .Some(.Auto)
+    assert PolicyMode.parse("full") == .Some(.Full)
+    assert PolicyMode.parse("invalid") == .None
+
+    assert classify_tool_risk("read", "{}") == "READ"
+    assert classify_tool_risk("edit", "{}") == "WRITE"
+    assert classify_tool_risk("bash", "{\"command\":\"echo ok\"}") == "EXEC"
+    assert classify_tool_risk("bash", "{\"command\":\"rm -rf build\"}") == "DANGER"
+    assert classify_tool_risk("mcp__gh__issues", "{}") == "MCP"
+    assert classify_tool_risk("swarm_delegate", "{}") == "SWARM"
+
+    let g_full = PolicyGate.new(.Full)
+    assert !g_full.requires_approval("bash")
+
+    let g_auto = PolicyGate.new(.Auto)
+    assert !g_auto.requires_approval("read")
+    assert !g_auto.requires_approval("edit")
+    assert g_auto.requires_approval("bash")
+    assert g_auto.requires_approval("swarm_delegate")
+    assert g_auto.requires_approval("mcp__helper__word_stats")
+
+    provide { std.sys.Host, std.os.Libc, terminal.TermWakeCtlSys, terminal.TermWakeSys } {
+        let g_sup = PolicyGate.new(.Supervised)
+        assert !g_sup.requires_approval("read")
+        assert g_sup.requires_approval("write")
+        assert g_sup.requires_approval("bash")
+
+        let wake: terminal.WakeChannel = terminal.WakeChannel.open()
+        defer terminal.WakeChannel.close(move wake)
+        let waker: terminal.Waker = wake.waker()
+        let inbox: std.sync.Channel<tia_tui.TuiMsg> = std.sync.Channel.new<tia_tui.TuiMsg>(16u64)
+        defer std.sync.Channel.release(inbox)
+        let ctrl: std.sync.Channel<tia_tui.TuiControl> = std.sync.Channel.new<tia_tui.TuiControl>(16u64)
+        defer std.sync.Channel.release(ctrl)
+
+        // Pre-queue AllowAlways for req #1 (write) and Deny for req #2 (bash)
+        let _ = ctrl.send(tia_tui.TuiControl.ApprovalReply { request_id: 1u64, choice: .AllowAlways })
+        let _ = ctrl.send(tia_tui.TuiControl.ApprovalReply { request_id: 2u64, choice: .Deny })
+        let calls: Vec<tia_core.ToolCall> = [
+            tia_core.ToolCall { id: "c1", name: "write", arguments_json: "{\"path\":\"x.txt\"}", access: .WritePath { path: "x.txt" } },
+            tia_core.ToolCall { id: "c2", name: "bash", arguments_json: "{\"command\":\"echo hi\"}", access: .Barrier },
+        ]
+        let cancelled: bool = false
+        let (ok_calls, denied_res) = gate_wave_calls(mut g_sup, calls.view_of(), inbox, ctrl, waker, mut cancelled)
+        assert ok_calls.len() == 1u64 && ok_calls[0].name == "write"
+        assert denied_res.len() == 1u64 && denied_res[0].tool_name == "bash" && denied_res[0].is_error
+        // write is now remembered in always_allowed -> no prompt needed next time!
+        assert !g_sup.requires_approval("write")
+
+        // Esc CancelTurn latches cancelled=true
+        let _ = ctrl.send(tia_tui.TuiControl.CancelTurn)
+        assert poll_turn_cancelled(mut g_sup, ctrl, mut cancelled)
+        assert cancelled
+    }
+}

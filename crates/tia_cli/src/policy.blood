@@ -1,0 +1,275 @@
+namespace tia_cli
+
+// ============================================================================
+// Runtime Approval Policy Gate (`--policy supervised|auto|full`) & Cancel Bridge
+// ============================================================================
+
+/// Runtime approval policy controlling which tools require interactive confirmation.
+@derive(Copy, Eq, Show)
+pub enum PolicyMode {
+    Supervised,
+    Auto,
+    Full,
+}
+
+pub fn PolicyMode.parse(raw: str) -> Option<PolicyMode> {
+    let lower: str = raw.trim().lower()
+    if lower == "supervised" {
+        .Some(.Supervised)
+    } else if lower == "auto" {
+        .Some(.Auto)
+    } else if lower == "full" {
+        .Some(.Full)
+    } else {
+        .None
+    }
+}
+
+pub fn PolicyMode.as_str(mode: PolicyMode) -> str {
+    match mode {
+        .Supervised => "supervised",
+        .Auto => "auto",
+        .Full => "full",
+    }
+}
+
+/// Classify risk badge label displayed in the Cyber-Neon approval modal.
+pub fn classify_tool_risk(tool_name: str, args_json: str) -> str {
+    if tool_name == "read" || tool_name == "grep" || tool_name == "find" {
+        return "READ"
+    }
+    if tool_name == "write" || tool_name == "edit" {
+        return "WRITE"
+    }
+    if tool_name == "swarm_delegate" {
+        return "SWARM"
+    }
+    if tool_name.starts_with("mcp__") {
+        return "MCP"
+    }
+    if tool_name == "bash" {
+        let dangerous: bool = args_json.contains("rm ")
+            || args_json.contains("sudo ")
+            || args_json.contains("curl ")
+            || args_json.contains("git push")
+            || args_json.contains("dd ")
+        return if dangerous { "DANGER" } else { "EXEC" }
+    }
+    "PLUGIN"
+}
+
+/// Stateful per-session policy gate remembering session-wide `Always allow` grants.
+pub struct PolicyGate {
+    pub mode: PolicyMode,
+    pub always_allowed: Vec<str>,
+    pub buffered_replies: Vec<(u64, tia_tui.ApprovalChoice)>,
+    pub next_req_id: u64,
+}
+
+pub fn PolicyGate.new(mode: PolicyMode) -> PolicyGate {
+    PolicyGate {
+        mode: mode,
+        always_allowed: Vec.new<str>(),
+        buffered_replies: Vec.new<(u64, tia_tui.ApprovalChoice)>(),
+        next_req_id: 1u64,
+    }
+}
+
+priv fn policy_list_has(list: [str], name: str) -> bool {
+    for item in list {
+        if item == name {
+            return true
+        }
+    }
+    false
+}
+
+/// Determine whether `tool_name` requires interactive user approval under `gate`.
+pub fn PolicyGate.requires_approval(gate: PolicyGate, tool_name: str) -> bool {
+    if gate.mode is .Full {
+        return false
+    }
+    if policy_list_has(gate.always_allowed.view_of(), tool_name) {
+        return false
+    }
+    if tool_name == "read" || tool_name == "grep" || tool_name == "find" {
+        return false
+    }
+    match gate.mode {
+        .Full => false,
+        .Auto => {
+            if tool_name == "write" || tool_name == "edit" {
+                false
+            } else {
+                true
+            }
+        },
+        .Supervised => true,
+    }
+}
+
+priv fn take_buffered_reply(mut gate: PolicyGate, req_id: u64) -> Option<tia_tui.ApprovalChoice> {
+    let found: Option<tia_tui.ApprovalChoice> = .None
+    let kept: Vec<(u64, tia_tui.ApprovalChoice)> = Vec.new<(u64, tia_tui.ApprovalChoice)>()
+    for pair in gate.buffered_replies {
+        if found is .None && pair.0 == req_id {
+            found = .Some(pair.1)
+        } else {
+            kept.push(pair)
+        }
+    }
+    gate.buffered_replies = move kept
+    found
+}
+
+/// Drain any queued out-of-band control events, stashing any early `ApprovalReply`
+/// in `gate.buffered_replies` and latching `cancelled = true` on `CancelTurn`.
+pub fn poll_turn_cancelled(
+    mut gate: PolicyGate,
+    ctrl_ch: std.sync.Channel<tia_tui.TuiControl>,
+    mut cancelled: bool,
+) -> bool {
+    loop {
+        match ctrl_ch.try_recv() {
+            .Ok(.CancelTurn) => cancelled = true,
+            .Ok(.ApprovalReply { request_id, choice }) => {
+                gate.buffered_replies.push((request_id, choice))
+            },
+            .Err(_) => break,
+        }
+    }
+    cancelled
+}
+
+/// Request interactive approval for a single action via the Cyber-Neon TUI modal,
+/// blocking only the async agent task while the TUI renders smoothly at 60fps.
+pub fn request_single_approval(
+    mut gate: PolicyGate,
+    tool_name: str,
+    summary: str,
+    args_json: str,
+    inbox: std.sync.Channel<tia_tui.TuiMsg>,
+    ctrl_ch: std.sync.Channel<tia_tui.TuiControl>,
+    waker: terminal.Waker,
+    mut cancelled: bool,
+) -> bool needs { terminal.TermWakeSys } {
+    if poll_turn_cancelled(mut gate, ctrl_ch, mut cancelled) {
+        return false
+    }
+    if !gate.requires_approval(tool_name) {
+        return true
+    }
+    let req_id: u64 = gate.next_req_id
+    gate.next_req_id += 1u64
+    let prompt = tia_tui.ApprovalPrompt {
+        request_id: req_id,
+        tool_name: tool_name.clone(),
+        summary: summary.clone(),
+        policy_mode: gate.mode.as_str(),
+        risk_label: classify_tool_risk(tool_name, args_json),
+    }
+    let _ = inbox.send(tia_tui.TuiMsg.ApprovalRequest { prompt: move prompt })
+    let _ = waker.wake()
+    if take_buffered_reply(mut gate, req_id) is .Some(choice) {
+        return match choice {
+            .AllowOnce => true,
+            .AllowAlways => {
+                if !policy_list_has(gate.always_allowed.view_of(), tool_name) {
+                    gate.always_allowed.push(tool_name.clone())
+                }
+                true
+            },
+            .Deny => false,
+        }
+    }
+    loop {
+        match try ctrl_ch.recv() {
+            .Ok(.CancelTurn) => {
+                cancelled = true
+                return false
+            },
+            .Ok(.ApprovalReply { request_id, choice }) => {
+                if request_id != req_id {
+                    gate.buffered_replies.push((request_id, choice))
+                    continue
+                }
+                match choice {
+                    .AllowOnce => return true,
+                    .AllowAlways => {
+                        if !policy_list_has(gate.always_allowed.view_of(), tool_name) {
+                            gate.always_allowed.push(tool_name.clone())
+                        }
+                        return true
+                    },
+                    .Deny => return false,
+                }
+            },
+            .Err(_) => return false,
+        }
+    }
+}
+
+/// Filter a tool wave through `PolicyGate`, prompting interactively for any gated calls
+/// and returning `(approved_calls, denied_results)`.
+pub fn gate_wave_calls(
+    mut gate: PolicyGate,
+    calls: [tia_core.ToolCall],
+    inbox: std.sync.Channel<tia_tui.TuiMsg>,
+    ctrl_ch: std.sync.Channel<tia_tui.TuiControl>,
+    waker: terminal.Waker,
+    mut cancelled: bool,
+) -> (Vec<tia_core.ToolCall>, Vec<tia_core.ToolResult>) needs { terminal.TermWakeSys } {
+    let approved: Vec<tia_core.ToolCall> = Vec.new<tia_core.ToolCall>()
+    let denied: Vec<tia_core.ToolResult> = Vec.new<tia_core.ToolResult>()
+    for call in calls {
+        if poll_turn_cancelled(mut gate, ctrl_ch, mut cancelled) {
+            denied.push(tia_core.ToolResult {
+                call_id: call.id.clone(),
+                tool_name: call.name.clone(),
+                output: "cancelled by user (Esc)",
+                is_error: true,
+                truncated: false,
+                elapsed_ms: 0u64,
+            })
+            continue
+        }
+        let summary: str = lane_label_of(call)
+        let ok: bool = request_single_approval(
+            mut gate,
+            call.name,
+            summary,
+            call.arguments_json,
+            inbox,
+            ctrl_ch,
+            waker,
+            mut cancelled,
+        )
+        if ok {
+            approved.push(call.clone())
+        } else {
+            let reason: str = if cancelled {
+                "cancelled by user (Esc)"
+            } else {
+                "denied by user approval policy (${gate.mode.as_str()})"
+            }
+            let _ = inbox.send(tia_tui.TuiMsg.ToolCardAdd {
+                kind: "error",
+                title: "${call.name} · DENIED (${gate.mode.as_str()})",
+                body: reason.clone(),
+                badge: "DENY",
+                is_error: true,
+                diff_lines: Vec.new<str>(),
+            })
+            let _ = waker.wake()
+            denied.push(tia_core.ToolResult {
+                call_id: call.id.clone(),
+                tool_name: call.name.clone(),
+                output: reason,
+                is_error: true,
+                truncated: false,
+                elapsed_ms: 0u64,
+            })
+        }
+    }
+    (move approved, move denied)
+}

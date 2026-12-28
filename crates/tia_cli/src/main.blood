@@ -37,6 +37,7 @@ PROVIDER OPTIONS:
   --plugin <file.lua>     Load a sandboxed Lua plugin at startup (plus .tia/plugins/*.lua)
   --skill <file.md>       Load a dynamic SKILL.md document (plus .tia/skills/*/SKILL.md)
   --mcp-server <n=cmd>    Connect external stdio MCP server (plus .tia/mcp.json; repeatable)
+  --policy <mode>         Approval policy: supervised | auto | full (default: full)
   --session <path.jsonl>  SessionDag JSONL file (default: .tia/sessions/latest.jsonl)
   --new-session           Start a fresh empty session instead of resuming existing JSONL
 
@@ -264,11 +265,13 @@ priv fn handle_tui_slash(
     mut plugins: tia_dynamic.PluginHost,
     skills: tia_dynamic.SkillRegistry,
     mut checkpoints: CheckpointManager,
+    mut policy_gate: PolicyGate,
     mut swarm_counter: u64,
     swarm_cfg: SwarmSpawnConfig,
     ctx: TuiSlashCtx,
     raw: str,
     inbox: std.sync.Channel<tia_tui.TuiMsg>,
+    ctrl_ch: std.sync.Channel<tia_tui.TuiControl>,
     waker: terminal.Waker,
 ) -> bool needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process, terminal.TermWakeSys } {
     let session_path: str = ctx.session_path
@@ -290,6 +293,39 @@ priv fn handle_tui_slash(
         let _ = waker.wake()
         return true
     }
+    if cmd == "policy" {
+        if arg.is_empty() {
+            let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+                active_branch: dag.active_branch.clone(),
+                branches: dag_branch_list(dag),
+                items: [],
+                replace_items: false,
+                toast: "Current policy: ${policy_gate.mode.as_str()} (usage: /policy supervised|auto|full)",
+                session_path: session_path.clone(),
+            })
+            let _ = waker.wake()
+            return true
+        }
+        match PolicyMode.parse(arg) {
+            .Some(m) => {
+                policy_gate.mode = m
+                let _ = inbox.send(tia_tui.TuiMsg.PolicySync { policy_mode: m.as_str() })
+                let _ = waker.wake()
+            },
+            .None => {
+                let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+                    active_branch: dag.active_branch.clone(),
+                    branches: dag_branch_list(dag),
+                    items: [],
+                    replace_items: false,
+                    toast: "Invalid policy '$arg' (use supervised, auto, or full)",
+                    session_path: session_path.clone(),
+                })
+                let _ = waker.wake()
+            },
+        }
+        return true
+    }
     if cmd == "swarm" {
         let tasks: Vec<SwarmTask> = parse_swarm_slash_arg(arg)
         if tasks.is_empty() {
@@ -299,6 +335,42 @@ priv fn handle_tui_slash(
                 items: [],
                 replace_items: false,
                 toast: "usage: /swarm role1: task 1 | role2: task 2",
+                session_path: session_path.clone(),
+            })
+            let _ = waker.wake()
+            return true
+        }
+        let swarm_cancelled: bool = false
+        let allowed_swarm: bool = request_single_approval(
+            mut policy_gate,
+            "swarm_delegate",
+            "spawn ${tasks.len()} parallel tia --rpc worker(s)",
+            arg,
+            inbox,
+            ctrl_ch,
+            waker,
+            mut swarm_cancelled,
+        )
+        if !allowed_swarm {
+            let deny_msg: str = if swarm_cancelled {
+                "Swarm cancelled by user (Esc)"
+            } else {
+                "Swarm denied by policy (${policy_gate.mode.as_str()})"
+            }
+            let card = tia_tui.TimelineItem {
+                kind: "error",
+                title: "/swarm · DENIED",
+                body: deny_msg.clone(),
+                badge: "DENY",
+                is_error: true,
+                diff_lines: Vec.new<str>(),
+            }
+            let _ = inbox.send(tia_tui.TuiMsg.SessionSync {
+                active_branch: dag.active_branch.clone(),
+                branches: dag_branch_list(dag),
+                items: [card],
+                replace_items: false,
+                toast: deny_msg,
                 session_path: session_path.clone(),
             })
             let _ = waker.wake()
@@ -649,6 +721,7 @@ priv struct TuiRunOpts {
     plugin_path: str,
     skill_path: str,
     mcp_specs: Vec<str>,
+    policy_mode: PolicyMode,
 }
 
 priv fn run_tui_streaming(
@@ -661,6 +734,7 @@ priv fn run_tui_streaming(
     let plugin_path: str = run_opts.plugin_path
     let skill_path: str = run_opts.skill_path
     let mcp_specs: Vec<str> = run_opts.mcp_specs
+    let policy_mode: PolicyMode = run_opts.policy_mode
 
     let loaded_dag: Option<tia_core.SessionDag> = if fresh_session {
         .None
@@ -674,6 +748,7 @@ priv fn run_tui_streaming(
     let resumed_nodes: u64 = dag.nodes.len()
     let state: tia_tui.TuiState = tia_tui.TuiState.live(provider.model, "")
     state.session_path = session_path.clone()
+    state.policy_mode = policy_mode.as_str()
     state.active_branch = dag.active_branch.clone()
     state.branches = dag_branch_list(dag)
     if resumed_nodes > 0u64 {
@@ -694,6 +769,8 @@ priv fn run_tui_streaming(
     defer std.sync.Channel.release(inbox)
     let prompt_ch: std.sync.Channel<str> = std.sync.Channel.new<str>(64u64)
     defer std.sync.Channel.release(prompt_ch)
+    let ctrl_ch: std.sync.Channel<tia_tui.TuiControl> = std.sync.Channel.new<tia_tui.TuiControl>(64u64)
+    defer std.sync.Channel.release(ctrl_ch)
 
     if !state.pending_submits.is_empty() {
         let init_batch: Vec<str> = std.mem.take(mut state.pending_submits)
@@ -803,6 +880,7 @@ priv fn run_tui_streaming(
             let wave_counter: u64 = 0u64
             let swarm_counter: u64 = 0u64
             let checkpoints: CheckpointManager = CheckpointManager.new()
+            let policy_gate: PolicyGate = PolicyGate.new(policy_mode)
             let wire_str: str = match prov_copy.protocol {
                 .AnthropicMessages => "anthropic",
                 _ => "openai",
@@ -827,9 +905,13 @@ priv fn run_tui_streaming(
                     skill_count: skill_count,
                     instruction_count: instruction_count,
                 }
-                if handle_tui_slash(mut work_dag, reg, mcp_reg, mut plugins, skills, mut checkpoints, mut swarm_counter, swarm_cfg, slash_ctx, next_prompt, inbox, waker_sse) {
+                if handle_tui_slash(mut work_dag, reg, mcp_reg, mut plugins, skills, mut checkpoints, mut policy_gate, mut swarm_counter, swarm_cfg, slash_ctx, next_prompt, inbox, ctrl_ch, waker_sse) {
                     continue
                 }
+                // Clear any stale cancel signals before starting a new turn
+                let turn_cancelled: bool = false
+                let _ = poll_turn_cancelled(mut policy_gate, ctrl_ch, mut turn_cancelled)
+                turn_cancelled = false
                 turn_num += 1u64
                 let (expanded_prompt, attached_files): (str, Vec<str>) = expand_at_mentions(next_prompt)
                 if !attached_files.is_empty() {
@@ -854,7 +936,10 @@ priv fn run_tui_streaming(
                 let total_out: u64 = 0u64
                 let round: u64 = 0u64
                 let done_ok: bool = false
-                while round < 8u64 && !done_ok {
+                while round < 8u64 && !done_ok && !turn_cancelled {
+                    if poll_turn_cancelled(mut policy_gate, ctrl_ch, mut turn_cancelled) {
+                        break
+                    }
                     let lineage = tia_core.active_lineage(work_dag)
                     let (messages, _plan) = tia_core.plan_context(lineage.view_of(), budget)
                     let all_specs: Vec<tia_core.ToolSpec> = merged_tool_specs(reg, plugins)
@@ -866,29 +951,44 @@ priv fn run_tui_streaming(
                         tools: move all_specs,
                         stream: true,
                     }
-                    let res: Result<tia_llm.LlmResponse, tia_llm.LlmError> = try tia_llm.stream_http(prov_copy, req) { delta =>
-                        let now_ns: u64 = std.perf.now_ns()
-                        match delta {
-                            .Text { delta } => {
-                                if first_ns == 0u64 {
-                                    first_ns = now_ns
-                                }
-                                streamed_chars += delta.len()
-                                let elapsed_s: f32 = ((now_ns - start_ns).to_f64() / 1000000000.0).to_f32()
-                                let est_tok: f32 = streamed_chars.to_f32() / 4.0
-                                let rate: f32 = if elapsed_s > 0.01 { est_tok / elapsed_s } else { 0.0 }
-                                let _ = inbox.send(tia_tui.TuiMsg.StreamTextDelta { delta: delta.clone(), tok_per_sec: rate })
-                                let _ = waker_sse.wake()
-                            },
-                            .Thinking { delta } => {
-                                let _ = inbox.send(tia_tui.TuiMsg.StreamThinkingDelta { delta: delta.clone() })
-                                let _ = waker_sse.wake()
-                            },
-                            _ => (),
-                        }
-                    }
+                    let res: Result<tia_llm.LlmResponse, tia_llm.LlmError> = try tia_llm.stream_http_cancellable(
+                        prov_copy,
+                        req,
+                        || -> bool { poll_turn_cancelled(mut policy_gate, ctrl_ch, mut turn_cancelled) },
+                        { delta =>
+                            let now_ns: u64 = std.perf.now_ns()
+                            match delta {
+                                .Text { delta } => {
+                                    if first_ns == 0u64 {
+                                        first_ns = now_ns
+                                    }
+                                    streamed_chars += delta.len()
+                                    let elapsed_s: f32 = ((now_ns - start_ns).to_f64() / 1000000000.0).to_f32()
+                                    let est_tok: f32 = streamed_chars.to_f32() / 4.0
+                                    let rate: f32 = if elapsed_s > 0.01 { est_tok / elapsed_s } else { 0.0 }
+                                    let _ = inbox.send(tia_tui.TuiMsg.StreamTextDelta { delta: delta.clone(), tok_per_sec: rate })
+                                    let _ = waker_sse.wake()
+                                },
+                                .Thinking { delta } => {
+                                    let _ = inbox.send(tia_tui.TuiMsg.StreamThinkingDelta { delta: delta.clone() })
+                                    let _ = waker_sse.wake()
+                                },
+                                _ => (),
+                            }
+                        },
+                    )
                     match res {
                         .Ok(resp) => {
+                            if resp.finish_reason == "cancelled" || poll_turn_cancelled(mut policy_gate, ctrl_ch, mut turn_cancelled) {
+                                turn_cancelled = true
+                                if !resp.text.is_empty() {
+                                    let part_msg: tia_core.Message =
+                                        tia_core.message_text(tia_core.Role.Assistant, "${resp.text}\n[cancelled by Esc]", false)
+                                    let _ = tia_core.append(mut work_dag, move part_msg, turn_num)
+                                    let _ = save_dag_status(spath_copy, work_dag)
+                                }
+                                break
+                            }
                             total_in += resp.usage.input_tokens
                             let out_tok: u64 = if resp.usage.output_tokens > 0u64 {
                                 resp.usage.output_tokens
@@ -927,21 +1027,39 @@ priv fn run_tui_streaming(
                                 let _ = tia_core.append(mut work_dag, move asst_msg, turn_num)
                                 let plan = tia_core.plan_tool_waves(resolved.view_of())
                                 for wave in plan.waves {
+                                    if poll_turn_cancelled(mut policy_gate, ctrl_ch, mut turn_cancelled) {
+                                        break
+                                    }
                                     let _ = inbox.send(tia_tui.TuiMsg.ToolWaveStart {
                                         wave_index: wave_counter,
                                         call_count: wave.len(),
                                     })
                                     let _ = waker_sse.wake()
-                                    let wave_calls: Vec<tia_core.ToolCall> = Vec.with_capacity<tia_core.ToolCall>(wave.len())
+                                    let raw_wave: Vec<tia_core.ToolCall> = Vec.with_capacity<tia_core.ToolCall>(wave.len())
+                                    for idx in wave {
+                                        raw_wave.push(resolved[idx].clone())
+                                    }
+                                    let (approved_wave, policy_denied): (Vec<tia_core.ToolCall>, Vec<tia_core.ToolResult>) =
+                                        gate_wave_calls(mut policy_gate, raw_wave.view_of(), inbox, ctrl_ch, waker_sse, mut turn_cancelled)
+                                    for d_res in policy_denied {
+                                        let est_d: u64 = tia_core.estimate_tokens(d_res.output)
+                                        let d_msg: tia_core.Message = tia_core.Message {
+                                            role: tia_core.Role.Tool,
+                                            parts: [.ToolOutput { result: d_res.clone() }],
+                                            pinned: false,
+                                            estimated_tokens: est_d,
+                                        }
+                                        let _ = tia_core.append(mut work_dag, move d_msg, turn_num)
+                                    }
+                                    let wave_calls: Vec<tia_core.ToolCall> = Vec.new<tia_core.ToolCall>()
                                     let normal_calls: Vec<tia_core.ToolCall> = Vec.new<tia_core.ToolCall>()
                                     let swarm_calls: Vec<tia_core.ToolCall> = Vec.new<tia_core.ToolCall>()
-                                    for idx in wave {
-                                        let tc_w: tia_core.ToolCall = resolved[idx].clone()
+                                    for tc_w in approved_wave {
                                         if tc_w.name == "swarm_delegate" {
-                                            swarm_calls.push(move tc_w)
+                                            swarm_calls.push(tc_w.clone())
                                         } else {
                                             wave_calls.push(tc_w.clone())
-                                            normal_calls.push(move tc_w)
+                                            normal_calls.push(tc_w.clone())
                                         }
                                     }
                                     if !wave_calls.is_empty() {
@@ -1045,7 +1163,8 @@ priv fn run_tui_streaming(
                 },
             }
         }
-        exit_code = tia_tui.run_interactive_session(mut state, inbox, prompt_ch, wake)
+        exit_code = tia_tui.run_interactive_session(mut state, inbox, prompt_ch, ctrl_ch, wake)
+        std.sync.Channel.close(ctrl_ch)
         std.sync.Channel.close(prompt_ch)
         std.sync.Channel.close(inbox)
         std.tasks.Task.join_ok(move tick_task)
@@ -1180,6 +1299,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let plugin_path: str = ""
         let skill_path: str = ""
         let mcp_specs: Vec<str> = Vec.new<str>()
+        let policy_mode: PolicyMode = PolicyMode.Full
         let session_path: str = default_session_path()
         let fresh_session: bool = false
 
@@ -1253,6 +1373,16 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                     i += 1u64
                     mcp_specs.push(args[i].clone())
                 }
+            } else if a == "--policy" {
+                if i + 1u64 < args.len() {
+                    i += 1u64
+                    if PolicyMode.parse(args[i]) is .Some(pm) {
+                        policy_mode = pm
+                    } else {
+                        std.sys.Stdio.write_out("error: --policy must be supervised, auto, or full\n")?
+                        return 2u8
+                    }
+                }
             } else if a == "--session" {
                 if i + 1u64 < args.len() {
                     i += 1u64
@@ -1309,6 +1439,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 plugin_path: plugin_path,
                 skill_path: skill_path,
                 mcp_specs: move mcp_specs,
+                policy_mode: policy_mode,
             }
             return run_tui_streaming(provider, ropts)
         }

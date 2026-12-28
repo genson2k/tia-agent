@@ -452,10 +452,30 @@ pub fn stream_http(
     req: LlmRequest,
     on_delta: (tia_core.StreamDelta) -> (),
 ) -> LlmResponse needs { http.Client } fails { LlmError } {
+    stream_http_cancellable(cfg, req, || -> bool { false }, on_delta)?
+}
+
+/// Cancellable variant of `stream_http`: polls `is_cancelled()` between chunks
+/// and cleanly closes the HTTP body when cancelled mid-flight (`finish_reason == "cancelled"`).
+pub fn stream_http_cancellable(
+    cfg: ProviderConfig,
+    req: LlmRequest,
+    is_cancelled: () -> bool,
+    on_delta: (tia_core.StreamDelta) -> (),
+) -> LlmResponse needs { http.Client } fails { LlmError } {
     if cfg.protocol == .Mock {
         let resp = complete_mock(cfg, req)?
         let words = resp.text.split(" ")
         for i in 0..words.len() {
+            if is_cancelled() {
+                return LlmResponse {
+                    text: resp.text,
+                    thinking: resp.thinking,
+                    tool_calls: [],
+                    usage: resp.usage,
+                    finish_reason: "cancelled",
+                }
+            }
             let piece = if i == 0u64 { words[i].clone() } else { " ${words[i]}" }
             on_delta(tia_core.StreamDelta.Text { delta: piece })
         }
@@ -509,11 +529,20 @@ pub fn stream_http(
         _ => DeltaAssembler.openai(),
     }
     let pending: Vec<u8> = []
+    let was_cancelled: bool = false
     loop {
+        if is_cancelled() {
+            was_cancelled = true
+            break
+        }
         let chunk = try {
             http.Client.read_body(mut body, 2048u64)?
         } catch {
             err => fail .NetworkFail { detail: "$err" },
+        }
+        if is_cancelled() {
+            was_cancelled = true
+            break
         }
         if !chunk.data.is_empty() {
             let text_piece = decode_utf8_streaming(mut pending, chunk.data.view_of())
@@ -532,6 +561,16 @@ pub fn stream_http(
         }
         if chunk.done {
             break
+        }
+    }
+    if was_cancelled {
+        let partial: LlmResponse = finalize(assembler)
+        return LlmResponse {
+            text: partial.text,
+            thinking: partial.thinking,
+            tool_calls: [],
+            usage: partial.usage,
+            finish_reason: "cancelled",
         }
     }
     if !pending.is_empty() {

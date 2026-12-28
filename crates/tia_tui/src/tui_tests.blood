@@ -411,7 +411,8 @@ test "prompt composer supports typing, history Up/Down, and /slash autocomplete"
     let _ = on_key(mut state, terminal.Event.Key { code: terminal.KEY_TAB, mods: 0u8, kind: terminal.KEY_PRESS })
     assert state.input.text() == "/branch "
 
-    // Esc switches to browse mode; '/' re-enters composer with slash popup open
+    // Once turn settles, Esc switches to browse mode; '/' re-enters composer with slash popup open
+    let _ = update(mut state, TuiMsg.StreamComplete { input_tokens: 1u64, output_tokens: 1u64, ttft_ms: 1u64, total_ms: 2u64 })
     let _ = on_key(mut state, terminal.Event.Key { code: terminal.KEY_ESCAPE, mods: 0u8, kind: terminal.KEY_PRESS })
     assert !state.input_focused
     let _ = on_key(mut state, terminal.Event.Key { code: '/', mods: 0u8, kind: terminal.KEY_PRESS })
@@ -557,4 +558,42 @@ test "@file fuzzy mention popup renders matches and Tab inserts selected @path c
     // Tab completes the selected @file mention with trailing space
     let _ = on_key(mut state, terminal.Event.Key { code: terminal.KEY_TAB, mods: 0u8, kind: terminal.KEY_PRESS })
     assert state.input.text() == "explain @crates/tia_cli/src/mcp_client.blood "
+}
+
+test "permission approval modal renders, routes a/l/d keys, and Esc cancels active turn without quitting TUI" {
+    let state: TuiState = TuiState.live("deepseek-v4p1-flash", "")
+    let _ = update(mut state, TuiMsg.ApprovalRequest {
+        prompt: ApprovalPrompt {
+            request_id: 7u64,
+            tool_name: "bash",
+            summary: "command: echo hello",
+            policy_mode: "supervised",
+            risk_label: "EXEC",
+        },
+    })
+    assert state.pending_approval is .Some(_)
+    let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(110u16, 28u16)
+    app.draw { mut v => draw(mut state, mut v) }
+    assert app.contains("Permission Required")
+    assert app.contains("policy:supervised")
+    assert app.contains("[a] Allow once")
+    assert app.contains("[d] Deny (Esc)")
+
+    // Press 'l' -> Always allow
+    let act1: tui.Action = on_key(mut state, terminal.Event.Key { code: 'l', mods: 0u8, kind: terminal.KEY_PRESS })
+    assert act1 is .Redraw
+    assert state.pending_approval is .None
+    assert state.pending_controls.len() == 1u64
+    assert state.pending_controls[0] == TuiControl.ApprovalReply { request_id: 7u64, choice: .AllowAlways }
+
+    // Active stream + Esc -> cancels ONLY the turn (stays in TUI, keeps composer focused!)
+    let _ = update(mut state, TuiMsg.StreamTextDelta { delta: "partial answer", tok_per_sec: 50.0 })
+    assert state.turn_active
+    let act2: tui.Action = on_key(mut state, terminal.Event.Key { code: terminal.KEY_ESCAPE, mods: 0u8, kind: terminal.KEY_PRESS })
+    assert act2 is .Redraw
+    assert !state.turn_active
+    assert state.phase_label == "CANCELLED"
+    assert state.input_focused
+    assert state.pending_controls.len() == 2u64
+    assert state.pending_controls[1] == TuiControl.CancelTurn
 }

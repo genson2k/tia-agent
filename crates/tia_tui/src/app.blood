@@ -4,6 +4,21 @@ namespace tia_tui
 // TEA Application State, Update, Input, and Runtime Wiring
 // ============================================================================
 
+/// User resolution choice for a runtime policy approval modal.
+@derive(Copy, Eq, Show)
+pub enum ApprovalChoice {
+    AllowOnce,
+    AllowAlways,
+    Deny,
+}
+
+/// Out-of-band control events sent from the TUI back to the async agent task.
+@derive(Copy, Eq, Show)
+pub enum TuiControl {
+    CancelTurn,
+    ApprovalReply { request_id: u64, choice: ApprovalChoice },
+}
+
 /// Messages driving the Cyber-Neon TUI.
 @derive(Eq, Show)
 pub enum TuiMsg {
@@ -32,6 +47,10 @@ pub enum TuiMsg {
     SwarmInit { swarm_id: u64, workers: Vec<SwarmWorkerView> },
     SwarmWorkerUpdate { worker_id: str, status: str, tools_used: u64, elapsed_ms: u64, snippet: str },
     SwarmClear,
+    ApprovalRequest { prompt: ApprovalPrompt },
+    ApprovalResolve { request_id: u64, choice: ApprovalChoice },
+    CancelTurn,
+    PolicySync { policy_mode: str },
     PluginMetaSync { plugin_count: u64, skill_count: u64, slash_extras: Vec<SlashSuggestion> },
     ToolCardAdd { kind: str, title: str, body: str, badge: str, is_error: bool, diff_lines: Vec<str> },
     ScrollBy { delta: i64 },
@@ -68,6 +87,11 @@ pub struct TuiState {
     pub mcp_server_count: u64,
     pub mcp_tool_count: u64,
     pub instruction_files: Vec<str>,
+    pub policy_mode: str,
+    pub pending_approval: Option<ApprovalPrompt>,
+    pub approval_selected: u64,
+    pub turn_active: bool,
+    pub pending_controls: Vec<TuiControl>,
     pub pending_submits: Vec<str>,
     pub session_path: str,
     pub plugin_count: u64,
@@ -160,6 +184,11 @@ pub fn TuiState.new(model_name: str) -> TuiState {
         mcp_server_count: 0u64,
         mcp_tool_count: 0u64,
         instruction_files: Vec.new<str>(),
+        policy_mode: "full",
+        pending_approval: .None,
+        approval_selected: 0u64,
+        turn_active: false,
+        pending_controls: Vec.new<TuiControl>(),
         pending_submits: Vec.new<str>(),
         session_path: ".tia/sessions/latest.jsonl",
         plugin_count: 0u64,
@@ -366,6 +395,11 @@ pub fn TuiState.demo() -> TuiState {
         mcp_server_count: 0u64,
         mcp_tool_count: 0u64,
         instruction_files: Vec.new<str>(),
+        policy_mode: "full",
+        pending_approval: .None,
+        approval_selected: 0u64,
+        turn_active: false,
+        pending_controls: Vec.new<TuiControl>(),
         pending_submits: Vec.new<str>(),
         session_path: ".tia/sessions/demo.jsonl",
         plugin_count: 2u64,
@@ -505,6 +539,17 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
                     msg_pick_palette,
                 )
             }
+        }
+        if s.pending_approval is .Some(ap) {
+            let rid: u64 = ap.request_id
+            draw_approval_modal(
+                mut v,
+                ap.clone(),
+                s.approval_selected,
+                TuiMsg.ApprovalResolve { request_id: rid, choice: .AllowOnce },
+                TuiMsg.ApprovalResolve { request_id: rid, choice: .AllowAlways },
+                TuiMsg.ApprovalResolve { request_id: rid, choice: .Deny },
+            )
         }
     }
 }
@@ -689,6 +734,7 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
                 return update(mut s, TuiMsg.SwarmClear)
             }
             if !trimmed.starts_with("/") {
+                s.turn_active = true
                 s.phase_label = "CONNECTING"
                 s.stream_rendered = ""
                 s.stream_thinking = ""
@@ -703,6 +749,8 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
                     diff_lines: Vec.new<str>(),
                 })
                 sync_tail_scroll(mut s)
+            } else if trimmed.starts_with("/swarm ") {
+                s.turn_active = true
             }
             s.toast_text = "Queued: $trimmed"
             tia_motion.trigger_toast(mut s.motion)
@@ -770,6 +818,7 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
             tui.Action.Redraw
         }
         .StreamStart { prompt } => {
+            s.turn_active = true
             s.phase_label = "CONNECTING"
             s.stream_rendered = ""
             s.stream_thinking = ""
@@ -789,6 +838,7 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
             tui.Action.Redraw
         }
         .StreamTextDelta { delta, tok_per_sec } => {
+            s.turn_active = true
             s.phase_label = "STREAMING"
             tia_motion.push_chunk(mut s.pacer, delta)
             if tok_per_sec > 0.0 {
@@ -842,6 +892,7 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
             tui.Action.Redraw
         }
         .SwarmInit { swarm_id, workers } => {
+            s.turn_active = true
             s.swarm_id = swarm_id
             s.swarm_workers = workers.clone()
             s.phase_label = "SWARM #${swarm_id} (${workers.len()}∥)"
@@ -864,6 +915,7 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
                 }
             }
             if n > 0u64 && done_cnt == n {
+                s.turn_active = false
                 s.phase_label = "SETTLED"
                 s.toast_text = "Swarm #${s.swarm_id} complete · $done_cnt/$n workers done"
                 tia_motion.trigger_toast(mut s.motion)
@@ -873,6 +925,67 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
         .SwarmClear => {
             s.swarm_workers = Vec.new<SwarmWorkerView>()
             s.toast_text = "Swarm panel cleared"
+            tia_motion.trigger_toast(mut s.motion)
+            tui.Action.Redraw
+        }
+        .ApprovalRequest { prompt } => {
+            s.turn_active = true
+            s.pending_approval = .Some(prompt.clone())
+            s.approval_selected = 0u64
+            s.phase_label = "APPROVAL"
+            s.toast_text = "Approval required (${prompt.policy_mode}): ${prompt.tool_name}"
+            tia_motion.trigger_toast(mut s.motion)
+            tui.Action.Redraw
+        }
+        .ApprovalResolve { request_id, choice } => {
+            let tool_lbl: str = match s.pending_approval {
+                .Some(ap) => ap.tool_name.clone(),
+                .None => "tool",
+            }
+            s.pending_approval = .None
+            s.approval_selected = 0u64
+            s.pending_controls.push(TuiControl.ApprovalReply {
+                request_id: request_id,
+                choice: choice,
+            })
+            s.toast_text = match choice {
+                .AllowOnce => "Allowed once: $tool_lbl",
+                .AllowAlways => "Always allowed for session: $tool_lbl",
+                .Deny => "Denied by user: $tool_lbl",
+            }
+            tia_motion.trigger_toast(mut s.motion)
+            tui.Action.Redraw
+        }
+        .CancelTurn => {
+            let rem: str = tia_motion.flush_all(mut s.pacer)
+            if !rem.is_empty() {
+                s.stream_rendered.push(rem)
+            }
+            if !s.stream_rendered.is_empty() {
+                let partial: str = std.mem.take(mut s.stream_rendered)
+                s.items.push(TimelineItem {
+                    kind: "assistant",
+                    title: "Assistant · cancelled (Esc)",
+                    body: partial,
+                    badge: "STOP",
+                    is_error: false,
+                    diff_lines: Vec.new<str>(),
+                })
+            }
+            s.turn_active = false
+            s.stream_done = false
+            s.pending_approval = .None
+            s.phase_label = "CANCELLED"
+            s.input_focused = true
+            s.pending_controls.push(TuiControl.CancelTurn)
+            s.toast_text = "Turn cancelled (Esc) · ready for next prompt"
+            tia_motion.trigger_toast(mut s.motion)
+            sync_tail_scroll(mut s)
+            tui.Action.Redraw
+        }
+        .PolicySync { policy_mode } => {
+            s.policy_mode = policy_mode.clone()
+            s.toast_text = "Policy gate: ${s.policy_mode}"
             tia_motion.trigger_toast(mut s.motion)
             tui.Action.Redraw
         }
@@ -925,6 +1038,7 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
             tui.Action.Redraw
         }
         .StreamComplete { input_tokens, output_tokens, ttft_ms, total_ms } => {
+            s.turn_active = false
             s.phase_label = "SETTLED"
             s.stream_done = true
             let total_tok: u64 = input_tokens + output_tokens
@@ -935,6 +1049,7 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
             tui.Action.Redraw
         }
         .StreamError { detail } => {
+            s.turn_active = false
             s.phase_label = "ERROR"
             s.stream_done = false
             s.toast_text = "Stream error: $detail"
@@ -1260,6 +1375,50 @@ pub fn on_key(mut s: TuiState, ev: terminal.Event) -> tui.Action {
         return tui.Action.Quit
     }
 
+    // Priority 1: Active permission approval modal captures all navigation/choice keys
+    if s.pending_approval is .Some(ap) {
+        let rid: u64 = ap.request_id
+        if tui.matches_chord(tui.chord('a', 0), ev) || tui.matches_chord(tui.chord('y', 0), ev) {
+            return update(mut s, TuiMsg.ApprovalResolve { request_id: rid, choice: .AllowOnce })
+        }
+        if tui.matches_chord(tui.chord('l', 0), ev) || tui.matches_chord(tui.chord('A', 0), ev) {
+            return update(mut s, TuiMsg.ApprovalResolve { request_id: rid, choice: .AllowAlways })
+        }
+        if tui.matches_chord(tui.chord('d', 0), ev)
+            || tui.matches_chord(tui.chord('n', 0), ev)
+            || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev)
+        {
+            return update(mut s, TuiMsg.ApprovalResolve { request_id: rid, choice: .Deny })
+        }
+        if tui.matches_chord(tui.chord(terminal.KEY_RIGHT, 0), ev)
+            || tui.matches_chord(tui.chord(terminal.KEY_DOWN, 0), ev)
+            || tui.matches_chord(tui.chord(terminal.KEY_TAB, 0), ev)
+        {
+            s.approval_selected = (s.approval_selected + 1u64) % 3u64
+            return tui.Action.Redraw
+        }
+        if tui.matches_chord(tui.chord(terminal.KEY_LEFT, 0), ev)
+            || tui.matches_chord(tui.chord(terminal.KEY_UP, 0), ev)
+        {
+            s.approval_selected = if s.approval_selected == 0u64 { 2u64 } else { s.approval_selected - 1u64 }
+            return tui.Action.Redraw
+        }
+        if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0), ev) {
+            let ch: ApprovalChoice = match s.approval_selected {
+                0u64 => .AllowOnce,
+                1u64 => .AllowAlways,
+                _ => .Deny,
+            }
+            return update(mut s, TuiMsg.ApprovalResolve { request_id: rid, choice: ch })
+        }
+        return tui.Action.None
+    }
+
+    // Priority 2: Esc during active SSE stream / tool wave / swarm cancels ONLY the active turn!
+    if s.turn_active && !s.palette_open && tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
+        return update(mut s, TuiMsg.CancelTurn)
+    }
+
     // Active prompt composer mode: real TextInputState + Up/Down history + /slash autocomplete
     if s.input_focused && !s.palette_open {
         if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
@@ -1452,12 +1611,22 @@ pub fn on_key(mut s: TuiState, ev: terminal.Event) -> tui.Action {
     tui.Action.None
 }
 
-priv fn flush_side_effects(mut s: TuiState, prompt_tx: std.sync.Channel<str>) needs { std.sys.Stdio } {
+priv fn flush_side_effects(
+    mut s: TuiState,
+    prompt_tx: std.sync.Channel<str>,
+    ctrl_tx: std.sync.Channel<TuiControl>,
+) needs { std.sys.Stdio } {
     if !s.pending_osc52.is_empty() {
         let seq: str = std.mem.take(mut s.pending_osc52)
         match try std.sys.Stdio.write_out(seq) {
             .Ok(_) => (),
             .Err(_) => (),
+        }
+    }
+    if !s.pending_controls.is_empty() {
+        let ctrls: Vec<TuiControl> = std.mem.take(mut s.pending_controls)
+        for c in ctrls {
+            let _ = ctrl_tx.try_send(c)
         }
     }
     if !s.pending_submits.is_empty() {
@@ -1469,11 +1638,13 @@ priv fn flush_side_effects(mut s: TuiState, prompt_tx: std.sync.Channel<str>) ne
 }
 
 /// Run the interactive Cyber-Neon TUI wired to bidirectional async channels:
-/// `inbox` (incoming SSE/motion/session events) and `prompt_tx` (outgoing user prompts & slash cmds).
+/// `inbox` (incoming SSE/motion/session events), `prompt_tx` (outgoing prompts/slash),
+/// and `ctrl_tx` (mid-flight cancel + policy approval replies).
 pub fn run_interactive_session(
     mut state: TuiState,
     inbox: std.sync.Channel<TuiMsg>,
     prompt_tx: std.sync.Channel<str>,
+    ctrl_tx: std.sync.Channel<TuiControl>,
     wake: terminal.WakeChannel,
 ) -> u8 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env, std.sys.Stdio } {
     let config: tui.RunConfig = tui.RunConfig {
@@ -1500,13 +1671,13 @@ pub fn run_interactive_session(
         },
         { mut s, move msg =>
             let act: tui.Action = update(mut s, msg)
-            flush_side_effects(mut s, prompt_tx)
+            flush_side_effects(mut s, prompt_tx, ctrl_tx)
             act
         },
         { mut s, ev, rx =>
             match ev {
                 .Paste { span } => {
-                    if s.input_focused && !s.palette_open {
+                    if s.input_focused && !s.palette_open && s.pending_approval is .None {
                         let start: u64 = span.off.to_u64()
                         let end: u64 = start + span.len.to_u64()
                         if end <= rx.len() {
@@ -1520,7 +1691,7 @@ pub fn run_interactive_session(
                 },
                 _ => {
                     let act: tui.Action = on_key(mut s, ev)
-                    flush_side_effects(mut s, prompt_tx)
+                    flush_side_effects(mut s, prompt_tx, ctrl_tx)
                     act
                 },
             }
@@ -1537,7 +1708,9 @@ pub fn run_interactive_with_channel(
 ) -> u8 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env, std.sys.Stdio } {
     let prompt_tx: std.sync.Channel<str> = std.sync.Channel.new<str>(16u64)
     defer std.sync.Channel.release(prompt_tx)
-    run_interactive_session(mut state, inbox, prompt_tx, wake)
+    let ctrl_tx: std.sync.Channel<TuiControl> = std.sync.Channel.new<TuiControl>(16u64)
+    defer std.sync.Channel.release(ctrl_tx)
+    run_interactive_session(mut state, inbox, prompt_tx, ctrl_tx, wake)
 }
 
 /// Run the interactive Cyber-Neon TUI on the host terminal.
