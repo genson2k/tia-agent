@@ -21,7 +21,8 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full design, data structures, a
 ## Quickstart
 
 ```sh
-# 1. Verify types, zero-lint gate (0/0/0), and full test suite (83 tests)
+# 1. Fetch verified dependencies, check types, zero-lint gate (0/0/0), and full test suite (83 tests)
+blood pkg fetch
 blood check
 blood lint
 blood test
