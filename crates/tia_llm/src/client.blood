@@ -1,0 +1,362 @@
+namespace tia_llm
+
+// ============================================================================
+// Effect-driven LlmProvider service, HTTP layer, deterministic layers & retry
+// ============================================================================
+
+pub service LlmProvider {
+    fn complete(cfg: ProviderConfig, req: LlmRequest) -> LlmResponse fails { LlmError }
+}
+
+// ----------------------------------------------------------------------------
+// Shared helpers
+// ----------------------------------------------------------------------------
+
+pub fn backoff_delay_ms(attempt: u64, base_ms: u64, max_ms: u64) -> u64 {
+    if base_ms >= max_ms { return max_ms }
+    let delay = base_ms
+    loop (i: u64 = 0) {
+        if i >= attempt { break delay }
+        if delay >= max_ms { break max_ms }
+        delay = std.u64.saturating_mul(delay, 2)
+        continue(i + 1)
+    }
+    if delay > max_ms { max_ms } else { delay }
+}
+
+priv fn is_retryable(err: LlmError) -> bool {
+    match err {
+        .RateLimited { .. } => true,
+        .NetworkFail { .. } => true,
+        .HttpFail { status, .. } => status == 429 || status >= 500,
+        _ => false,
+    }
+}
+
+pub fn complete_with_retry(
+    cfg: ProviderConfig,
+    req: LlmRequest,
+    max_retries: u64,
+) -> LlmResponse needs { LlmProvider } fails { LlmError } {
+    let attempt: u64 = 0
+    loop {
+        let outcome: Result<LlmResponse, LlmError> = try LlmProvider.complete(cfg, req)
+        match outcome {
+            .Ok(resp) => break resp,
+            .Err(err) => {
+                if attempt >= max_retries || !is_retryable(err) { fail err }
+                attempt += 1
+            },
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Deterministic Mock layer
+// ----------------------------------------------------------------------------
+
+priv fn last_message_role(req: LlmRequest) -> Option<tia_core.Role> {
+    let out: Option<tia_core.Role> = .None
+    for m in req.messages {
+        out = .Some(m.role)
+    }
+    out
+}
+
+priv fn last_user_text(req: LlmRequest) -> str {
+    let out = ""
+    for m in req.messages {
+        if m.role == tia_core.Role.User {
+            out = tia_core.message_plain_text(m)
+        }
+    }
+    out
+}
+
+priv fn last_tool_output(req: LlmRequest) -> str {
+    let out = ""
+    for m in req.messages {
+        if m.role == tia_core.Role.Tool {
+            for p in m.parts {
+                match p {
+                    .ToolOutput { result } => { out = result.output.clone() },
+                    _ => (),
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn estimate_request_tokens(req: LlmRequest) -> u64 {
+    let text = req.system_prompt.clone()
+    for m in req.messages {
+        text.push("\n")
+        text.push(tia_core.message_plain_text(m))
+    }
+    tia_core.estimate_tokens(text)
+}
+
+priv fn complete_mock(cfg: ProviderConfig, req: LlmRequest) -> LlmResponse fails { LlmError } {
+    if cfg.model == "mock-rate-limited" {
+        fail .RateLimited { retry_after_ms: 10 }
+    }
+    if cfg.model == "mock-network-fail" {
+        fail .NetworkFail { detail: "mock network failure" }
+    }
+    if cfg.model == "mock-http-fail" {
+        fail .HttpFail { status: 503, detail: "mock server error" }
+    }
+    if cfg.model == "mock-empty" {
+        fail .EmptyResponse
+    }
+    let input_tokens = estimate_request_tokens(req)
+    match last_message_role(req) {
+        .Some(role) => {
+            if role == tia_core.Role.Tool {
+                let output = last_tool_output(req)
+                let text = "mock: tool result: $output"
+                return LlmResponse {
+                    text: text,
+                    thinking: "",
+                    tool_calls: [],
+                    usage: tia_core.Usage {
+                        input_tokens: input_tokens,
+                        output_tokens: tia_core.estimate_tokens(text),
+                        cached_tokens: 0,
+                        thinking_tokens: 0,
+                    },
+                    finish_reason: "stop",
+                }
+            }
+        },
+        .None => (),
+    }
+    let prompt = last_user_text(req)
+    if prompt.starts_with("call:") {
+        let rest = prompt[5..].trim().clone()
+        let name = rest.clone()
+        let args = "{}"
+        let sep: Option<u64> = try { .Some(rest.find(" ")?) } catch { std.NotFound { .. } => .None }
+        match sep {
+            .Some(idx) => {
+                name = rest[0..idx].trim().clone()
+                let a = rest[idx + 1..].trim().clone()
+                if !a.is_empty() { args = a }
+            },
+            .None => (),
+        }
+        let calls: Vec<tia_core.ToolCall> = [tia_core.ToolCall {
+            id: "mock_call_1",
+            name: name,
+            arguments_json: args,
+            access: tia_core.ResourceAccess.Pure,
+        }]
+        return LlmResponse {
+            text: "",
+            thinking: "",
+            tool_calls: calls,
+            usage: tia_core.Usage {
+                input_tokens: input_tokens,
+                output_tokens: 4,
+                cached_tokens: 0,
+                thinking_tokens: 0,
+            },
+            finish_reason: "tool_calls",
+        }
+    }
+    let text = if prompt.is_empty() { "mock: ok" } else { "mock: $prompt" }
+    LlmResponse {
+        text: text,
+        thinking: "",
+        tool_calls: [],
+        usage: tia_core.Usage {
+            input_tokens: input_tokens,
+            output_tokens: tia_core.estimate_tokens(text),
+            cached_tokens: 0,
+            thinking_tokens: 0,
+        },
+        finish_reason: "stop",
+    }
+}
+
+pub layer LlmProvider.Mock: LlmProvider {
+    fn complete(cfg: ProviderConfig, req: LlmRequest) -> LlmResponse fails { LlmError } {
+        complete_mock(cfg, req)?
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Deterministic scripted layer (stateful response queue)
+// ----------------------------------------------------------------------------
+
+priv fn scripted_store_new(
+    move responses: Vec<LlmResponse>,
+) -> std.sync.Shared<std.sync.Mutex<Vec<LlmResponse>>> {
+    std.sync.Shared.new_mutex<Vec<LlmResponse>>(move responses)
+}
+
+pub layer LlmProvider.Scripted(move responses: Vec<LlmResponse>): LlmProvider {
+    let store: std.sync.Shared<std.sync.Mutex<Vec<LlmResponse>>> = scripted_store_new(move responses)
+    fn complete(cfg: ProviderConfig, req: LlmRequest) -> LlmResponse fails { LlmError } {
+        let got: Option<LlmResponse> = std.sync.Shared.with_mutex<Vec<LlmResponse>, Option<LlmResponse>>(
+            store,
+            |mut st: Vec<LlmResponse>| -> Option<LlmResponse> {
+                match st.get_cloned(0) {
+                    .Some(r) => {
+                        let _ = st.remove(0) ?? r.clone()
+                        .Some(r)
+                    },
+                    .None => .None,
+                }
+            },
+        )
+        match got {
+            .Some(r) => r,
+            .None => fail .EmptyResponse,
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------
+// HTTP layer
+// ----------------------------------------------------------------------------
+
+priv fn trim_trailing_slashes(s: str) -> str {
+    let out = s.clone()
+    loop {
+        if out.ends_with("/") && out.len() > 1 {
+            out = out[0..out.len() - 1].clone()
+        } else {
+            break
+        }
+    }
+    out
+}
+
+priv fn endpoint_url(cfg: ProviderConfig) -> str {
+    let base = cfg.base_url.trim().clone()
+    match cfg.protocol {
+        .OpenAiChat => {
+            if base.is_empty() { return "https://api.openai.com/v1/chat/completions" }
+            let b = trim_trailing_slashes(base)
+            if b.ends_with("/chat/completions") {
+                b
+            } else if b.ends_with("/v1") {
+                let out = b.clone()
+                out.push("/chat/completions")
+                out
+            } else {
+                let out = b.clone()
+                out.push("/v1/chat/completions")
+                out
+            }
+        },
+        .AnthropicMessages => {
+            if base.is_empty() { return "https://api.anthropic.com/v1/messages" }
+            let b = trim_trailing_slashes(base)
+            if b.ends_with("/messages") {
+                b
+            } else {
+                let out = b.clone()
+                out.push("/messages")
+                out
+            }
+        },
+        .Mock => base,
+    }
+}
+
+priv fn header_or_net(
+    move r: http.ClientRequest,
+    name: str,
+    value: str,
+) -> http.ClientRequest fails { LlmError } {
+    let out: http.ClientRequest = try {
+        r.with_header(name, value)?
+    } catch {
+        err => fail .NetworkFail { detail: "invalid HTTP header $name: $err" },
+    }
+    out
+}
+
+priv fn parse_u64_or(raw: str, fallback: u64) -> u64 {
+    std.num.parse_u64(raw.trim()) ?? fallback
+}
+
+priv fn parse_retry_after_ms(resp: http.ClientResponse) -> u64 {
+    match resp.header("retry-after-ms") {
+        .Some(raw) => {
+            let ms = parse_u64_or(raw, 1000)
+            return ms
+        },
+        .None => (),
+    }
+    match resp.header("retry-after") {
+        .Some(raw) => {
+            let secs = parse_u64_or(raw, 1)
+            return secs * 1000
+        },
+        .None => (),
+    }
+    1000
+}
+
+priv fn complete_http(
+    cfg: ProviderConfig,
+    req: LlmRequest,
+) -> LlmResponse needs { http.Client } fails { LlmError } {
+    if cfg.protocol == .Mock {
+        return complete_mock(cfg, req)?
+    }
+    let url = endpoint_url(cfg)
+    let body = match cfg.protocol {
+        .OpenAiChat => encode_openai_request(cfg, req),
+        .AnthropicMessages => encode_anthropic_request(cfg, req),
+        .Mock => "",
+    }
+    let r0 = http.ClientRequest.post(url).with_text_body(body)
+    let r1 = header_or_net(move r0, "Content-Type", "application/json")?
+    let r2 = match cfg.protocol {
+        .OpenAiChat => {
+            if cfg.api_key.is_empty() {
+                r1
+            } else {
+                header_or_net(move r1, "Authorization", "Bearer ${cfg.api_key}")?
+            }
+        },
+        .AnthropicMessages => {
+            let ra = if cfg.api_key.is_empty() {
+                r1
+            } else {
+                header_or_net(move r1, "x-api-key", cfg.api_key)?
+            }
+            header_or_net(move ra, "anthropic-version", "2023-06-01")?
+        },
+        .Mock => r1,
+    }
+    let resp: http.ClientResponse = try {
+        http.Client.execute(r2)?
+    } catch {
+        err => fail .NetworkFail { detail: "$err" },
+    }
+    let status = resp.status.to_u64()
+    let body_text = std.text.from_utf8_slice(resp.bytes()) ?? ""
+    if status == 429 {
+        fail .RateLimited { retry_after_ms: parse_retry_after_ms(resp) }
+    }
+    if status >= 400 {
+        fail .HttpFail { status: status, detail: body_text }
+    }
+    match cfg.protocol {
+        .OpenAiChat => parse_openai_response(body_text)?,
+        .AnthropicMessages => parse_anthropic_response(body_text)?,
+        .Mock => complete_mock(cfg, req)?,
+    }
+}
+
+pub layer LlmProvider.Http: LlmProvider needs { http.Client } {
+    fn complete(cfg: ProviderConfig, req: LlmRequest) -> LlmResponse fails { LlmError } {
+        complete_http(cfg, req)?
+    }
+}

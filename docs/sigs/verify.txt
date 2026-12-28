@@ -1,0 +1,230 @@
+.blood/pkgs/aba798d9b2015ce8b0b00bd7c4b261c4eb4dce4e5ebe5681493b44d6226e4b0a/assert.blood:
+  pub fn BreakVerdict.assert_caught(v: BreakVerdict) needs { std.test.Asserts }
+  pub fn Proof.assert_ok<A>(proof: Proof<A>) needs { std.test.Asserts }
+  pub fn Proof.assert_proved<A>(proof: Proof<A>) needs { std.test.Asserts }
+  pub fn Proof.assert_violated<A>(proof: Proof<A>) needs { std.test.Asserts }
+  pub fn ReachTracker.assert_all(rt: ReachTracker) needs { std.test.Asserts }
+  pub fn assert_all_break(checks: Vec<BreakVerdict>) needs { std.test.Asserts }
+.blood/pkgs/aba798d9b2015ce8b0b00bd7c4b261c4eb4dce4e5ebe5681493b44d6226e4b0a/break_gate.blood:
+  pub struct BreakOptions
+  pub enum BreakVerdict
+  pub fn BreakVerdict.render(v: BreakVerdict) -> str
+  impl std.Eq for verify.SurvivedKind
+  impl std.Ord for verify.SurvivedKind
+  impl std.Show for verify.SurvivedKind
+  pub enum SurvivedKind
+  pub fn all_break(checks: Vec<BreakVerdict>) -> Result<u64, str>
+  pub fn breaks<A>(mutant: str, proof: Proof<A>, options: BreakOptions) -> BreakVerdict
+.blood/pkgs/aba798d9b2015ce8b0b00bd7c4b261c4eb4dce4e5ebe5681493b44d6226e4b0a/compare.blood:
+  pub fn check_compare<I: std.Show, O: std.Eq + std.Show>( options: TrialOptions, gen: |mut std.Tape| -> I from {}, fast: |I| -> O from {}, full: |I| -> O from {}, ) -> Proof<()>
+  pub fn compare<I: std.Show, O: std.Eq + std.Show>( options: TrialOptions, gen: |mut std.Tape| -> I from {}, fast: |I| -> O from {}, full: |I| -> O from {}, ) needs { std.test.Asserts }
+.blood/pkgs/aba798d9b2015ce8b0b00bd7c4b261c4eb4dce4e5ebe5681493b44d6226e4b0a/conform.blood:
+  pub struct ConformOptions
+  pub struct RefineOptions
+  pub struct Refused
+  pub trait Snapshot<Snap>
+  pub fn Spec.conform<M: Model<S, A> + Named<A>, T: Sut<S, A>, S: std.Clone + std.Eq + std.Hash, A: std.Clone>( s: Spec<M, S, A, Exact<M, S>>, g: Space<S, A, Exact<M, S>>, mut sut: T, options: ConformOptions, ) needs { std.test.Asserts }
+  pub fn Spec.refine< M: Model<S, A> + Named<A>, T: Sut<I, A> + Snapshot<Snap>, S: std.Clone + std.Eq + std.Hash, A: std.Clone + std.Eq, I: std.Clone + std.Eq, Snap: std.Clone + std.Eq, >( s: Spec<M, S, A, Exact<M, S>>, g: Space<S, A, Exact<M, S>>, mut sut: T, options: RefineOptions, project: |I| -> S from {}, ) needs { std.test.Asserts }
+  pub fn Spec.refine_out< M: Model<S, A> + Named<A>, T: Sut<I, A> + Snapshot<Snap>, S: std.Clone + std.Eq + std.Hash, A: std.Clone + std.Eq, I: std.Clone + std.Eq, Snap: std.Clone + std.Eq, >( s: Spec<M, S, A, Exact<M, S>>, g: Space<S, A, Exact<M, S>>, mut sut: T, options: RefineOptions, project: |I| -> S from {}, check_out: |S, A, T| -> bool, ) needs { std.test.Asserts }
+  pub fn Spec.try_conform<M: Model<S, A> + Named<A>, T: Sut<S, A>, S: std.Clone + std.Eq + std.Hash, A: std.Clone>( s: Spec<M, S, A, Exact<M, S>>, g: Space<S, A, Exact<M, S>>, mut sut: T, options: ConformOptions, ) -> Proof<A>
+  pub fn Spec.try_refine< M: Model<S, A> + Named<A>, T: Sut<I, A> + Snapshot<Snap>, S: std.Clone + std.Eq + std.Hash, A: std.Clone + std.Eq, I: std.Clone + std.Eq, Snap: std.Clone + std.Eq, >( s: Spec<M, S, A, Exact<M, S>>, g: Space<S, A, Exact<M, S>>, mut sut: T, options: RefineOptions, project: |I| -> S from {}, ) -> Proof<A>
+  pub fn Spec.try_refine_out< M: Model<S, A> + Named<A>, T: Sut<I, A> + Snapshot<Snap>, S: std.Clone + std.Eq + std.Hash, A: std.Clone + std.Eq, I: std.Clone + std.Eq, Snap: std.Clone + std.Eq, >( s: Spec<M, S, A, Exact<M, S>>, g: Space<S, A, Exact<M, S>>, mut sut: T, options: RefineOptions, project: |I| -> S from {}, check_out: |S, A, T| -> bool, ) -> Proof<A>
+  pub trait Sut<S, A>
+.blood/pkgs/aba798d9b2015ce8b0b00bd7c4b261c4eb4dce4e5ebe5681493b44d6226e4b0a/internal.blood:
+  pub fn chart_node(id: str, label: str, mark: verify.ChartMark, targets: [str], via: Option<str>) -> verify.ChartNode
+  pub fn chart_push_nested(mut out: str, prefix: str, child_id: str, child_detail: str)
+  pub fn chart_struct_id(type_name: str, detail: str) -> str
+.blood/pkgs/aba798d9b2015ce8b0b00bd7c4b261c4eb4dce4e5ebe5681493b44d6226e4b0a/linear.blood:
+  pub struct Call<A>
+  pub fn Call.completed<A>(client: u16, invoke_t: u64, return_t: u64, key: u64, move op: A) -> Call<A>
+  pub fn Call.indeterminate<A>(client: u16, invoke_t: u64, key: u64, move op: A) -> Call<A>
+  impl Eq for verify.EventKey
+  impl Eq for verify.EventTime
+  impl Eq for verify.SortKey
+  impl std.Eq for verify.TupleKey
+  impl std.Hash for verify.TupleKey
+  impl<M: Model<S, A>, S: std.Clone + std.Eq + std.Hash, A: std.Clone> Judge for verify.HistoryJudge<M, S, A>
+  pub struct LinearOptions
+  impl Ord for verify.EventKey
+  impl Ord for verify.EventTime
+  impl Ord for verify.SortKey
+  pub fn Spec.linearizable<M: Model<S, A> + Named<A>, S: std.Clone + std.Eq + std.Hash, A: std.Clone>( move s: Spec<M, S, A, Exact<M, S>>, move calls: Vec<Call<A>>, options: LinearOptions, ) needs { std.test.Asserts }
+  pub fn Spec.try_linearizable<M: Model<S, A> + Named<A>, S: std.Clone + std.Eq + std.Hash, A: std.Clone>( move s: Spec<M, S, A, Exact<M, S>>, move calls: Vec<Call<A>>, options: LinearOptions, ) -> Proof<Call<A>>
+.blood/pkgs/aba798d9b2015ce8b0b00bd7c4b261c4eb4dce4e5ebe5681493b44d6226e4b0a/liveness.blood:
+  pub enum Fairness<K>
+  pub struct LivenessOptions
+  pub enum Property<P>
+  pub fn Spec.liveness<M: Model<S, A> + Temporal<S, A, P, K>, S: std.Clone + std.Eq + std.Hash, A: std.Clone, P: std.Clone, K: std.Clone + std.Eq>( s: Spec<M, S, A, Exact<M, S>>, g: Space<S, A, Exact<M, S>>, options: LivenessOptions, ) needs { std.test.Asserts }
+  pub fn Spec.liveness_of<M: Model<S, A> + Temporal<S, A, P, K>, S: std.Clone + std.Eq + std.Hash, A: std.Clone, P: std.Clone, K: std.Clone + std.Eq>( s: Spec<M, S, A, Exact<M, S>>, g: Space<S, A, Exact<M, S>>, props: Vec<Property<P>>, fair: Vec<Fairness<K>>, options: LivenessOptions, ) needs { std.test.Asserts }
+  pub fn Spec.try_liveness<M: Model<S, A> + Temporal<S, A, P, K>, S: std.Clone + std.Eq + std.Hash, A: std.Clone, P: std.Clone, K: std.Clone + std.Eq, C: SymmetryMode<M, S>>( s: Spec<M, S, A, C>, g: Space<S, A, C>, options: LivenessOptions, ) -> Proof<A>
+  pub fn Spec.try_liveness_of<M: Model<S, A> + Temporal<S, A, P, K>, S: std.Clone + std.Eq + std.Hash, A: std.Clone, P: std.Clone, K: std.Clone + std.Eq, C: SymmetryMode<M, S>>( s: Spec<M, S, A, C>, g: Space<S, A, C>, props: Vec<Property<P>>, fair: Vec<Fairness<K>>, options: LivenessOptions, ) -> Proof<A>
+  pub trait Temporal<S, A, P, K>
+.blood/pkgs/aba798d9b2015ce8b0b00bd7c4b261c4eb4dce4e5ebe5681493b44d6226e4b0a/mermaid.blood:
+  pub fn Spec.render_statechart<M: Model<S, A> + Named<A>, S: Clone + Eq + Hash + Statechart, A: Clone, C>( m: M, suite: str, found: Explored<S, A, C>, ) -> str
+  pub fn render_enum_statechart<S: Statechart>(title: str) -> str
+.blood/pkgs/aba798d9b2015ce8b0b00bd7c4b261c4eb4dce4e5ebe5681493b44d6226e4b0a/model.blood:
+  pub struct CampaignOptions
+  impl<M, S> Eq for verify.Exact<M, S>
+  impl Eq for verify.FailureId
+  impl Eq for verify.FailureKind
+  impl<M, S> Eq for verify.Folded<M, S>
+  impl Eq for verify.ProofStats
+  impl Eq for verify.RefusalKind
+  impl Eq for verify.RenderedInput
+  impl Eq for verify.ShrinkReport
+  impl Eq for verify.TapeProtocol
+  impl Eq for verify.UnknownReason
+  impl Eq for verify.WitnessOrigin
+  pub struct Exact<M, S>
+  pub struct FailureId
+  pub fn FailureId.in_suite(suite: str, op: str, move kind: FailureKind) -> FailureId
+  pub fn FailureId.invariant(op: str, move kind: FailureKind) -> FailureId
+  pub fn FailureId.suite_name(id: FailureId) -> Option<str>
+  pub fn FailureId.text(id: FailureId) -> str
+  pub enum FailureKind
+  pub fn FailureKind.text(k: FailureKind) -> str
+  pub struct FailureReport
+  pub struct Folded<M, S>
+  pub trait Model<S, A>
+  pub trait Named<A>
+  pub enum Proof<A>
+  pub fn Proof.token<A>(proof: Proof<A>) -> Option<str>
+  pub enum ProofStats
+  pub enum RefusalKind
+  pub enum RenderedInput
+  pub enum Replay<F>
+  impl std.Show for verify.FailureKind
+  pub struct ShrinkReport
+  pub struct Shrunk
+  pub fn Shrunk.internal_error(s: Shrunk) -> Option<str>
+  pub struct Spec<M, S, A, C>
+  pub fn Spec.fold<M: Symmetric<S>, S, A>(move s: Spec<M, S, A, Exact<M, S>>) -> Spec<M, S, A, Folded<M, S>>
+  pub struct StepFrame
+  pub enum StopReason
+  pub trait Symmetric<S>
+  pub trait SymmetryMode<M, S>
+  impl<M, S> SymmetryMode<M, S> for verify.Exact<M, S>
+  impl<M: Symmetric<S>, S> SymmetryMode<M, S> for verify.Folded<M, S>
+  pub struct TapeWitness
+  pub fn TapeWitness.token(w: TapeWitness) -> Option<str>
+  pub struct Trial
+  pub fn Trial.add_masked(mut tr: Trial, n: u64)
+  pub fn Trial.cursor(tr: Trial) -> u64
+  pub fn Trial.draw_limit_hit(mut tr: Trial) -> bool
+  pub fn Trial.pick(mut tr: Trial, bound: u64) -> u64 requires bound >= 1
+  pub fn Trial.planned(tr: Trial) -> u64
+  pub fn Trial.put_tape(mut tr: Trial, move tape: std.Tape)
+  pub fn Trial.record_span(mut tr: Trial, start: u64, end: u64, action_tag: str)
+  pub fn Trial.record_spans(mut tr: Trial, spans: [std.tape.Span], action_tag: str)
+  pub fn Trial.reject(mut tr: Trial)
+  pub fn Trial.rejected(tr: Trial) -> bool
+  pub fn Trial.take_tape(mut tr: Trial) -> std.Tape
+  pub enum UnknownReason
+  pub struct WalkOptions
+  pub enum Witness<A>
+  pub enum WitnessOrigin
+  pub fn spec<M, S, A>(move m: M) -> Spec<M, S, A, Exact<M, S>>
+.blood/pkgs/aba798d9b2015ce8b0b00bd7c4b261c4eb4dce4e5ebe5681493b44d6226e4b0a/model_judge.blood:
+  impl<M: Model<S, A> + Named<A>, S: Clone, A: Clone> Judge for verify.ModelJudge<M, S, A>
+.blood/pkgs/aba798d9b2015ce8b0b00bd7c4b261c4eb4dce4e5ebe5681493b44d6226e4b0a/pbt.blood:
+  pub struct TrialOptions
+  pub fn check( options: TrialOptions, body: |mut std.Tape| -> bool, ) -> Proof<()>
+  pub fn property( options: TrialOptions, body: |mut std.Tape| -> bool, ) needs { std.test.Asserts }
+.blood/pkgs/aba798d9b2015ce8b0b00bd7c4b261c4eb4dce4e5ebe5681493b44d6226e4b0a/reach.blood:
+  impl std.Eq for verify.ReachBreach
+  impl std.Eq for verify.ReachFailure
+  impl std.Eq for verify.ReachKind
+  impl std.Eq for verify.ReachMismatch
+  impl std.Eq for verify.SwarmMask
+  impl std.Eq for verify.WatermarkDir
+  impl std.Hash for verify.SwarmMask
+  impl std.Ord for verify.ReachKind
+  impl std.Ord for verify.ReachMismatch
+  impl std.Ord for verify.WatermarkDir
+  pub enum ReachBreach
+  pub enum ReachFailure
+  pub fn ReachFailure.detail(f: ReachFailure) -> str
+  pub enum ReachKind
+  pub enum ReachMismatch
+  pub struct ReachSite
+  pub fn ReachSite.false_hits(s: ReachSite) -> u64
+  pub struct ReachTracker
+  pub fn ReachTracker.always(mut rt: ReachTracker, name: str, cond: bool) -> bool
+  pub fn ReachTracker.always_or_unreachable(mut rt: ReachTracker, name: str, cond: bool) -> bool
+  pub fn ReachTracker.check_all(rt: ReachTracker) -> Vec<ReachFailure>
+  pub fn ReachTracker.expect(mut rt: ReachTracker, kind: ReachKind, name: str)
+  pub fn ReachTracker.failed(rt: ReachTracker) -> bool
+  pub fn ReachTracker.immediate_failure(rt: ReachTracker) -> Option<ReachFailure>
+  pub fn ReachTracker.maximize(mut rt: ReachTracker, name: str, val: i64) -> bool
+  pub fn ReachTracker.merge(mut dst: ReachTracker, src: ReachTracker)
+  pub fn ReachTracker.minimize(mut rt: ReachTracker, name: str, val: i64) -> bool
+  pub fn ReachTracker.new() -> ReachTracker
+  pub fn ReachTracker.reachable(mut rt: ReachTracker, name: str)
+  pub fn ReachTracker.site(rt: ReachTracker, name: str) -> Option<ReachSite>
+  pub fn ReachTracker.sites_len(rt: ReachTracker) -> u64
+  pub fn ReachTracker.sometimes(mut rt: ReachTracker, name: str, cond: bool) -> bool
+  pub fn ReachTracker.summary(rt: ReachTracker) -> str
+  pub fn ReachTracker.unreachable(mut rt: ReachTracker, name: str)
+  pub fn ReachTracker.watermark(rt: ReachTracker, name: str) -> Option<Watermark>
+  impl std.Show for verify.ReachBreach
+  pub struct SwarmMask
+  pub fn SwarmMask.active_count(m: SwarmMask) -> u64
+  pub fn SwarmMask.all(count: u64) -> SwarmMask
+  pub fn SwarmMask.bits(m: SwarmMask) -> u64
+  pub fn SwarmMask.count(m: SwarmMask) -> u64
+  pub fn SwarmMask.enabled(m: SwarmMask, idx: u64) -> bool
+  pub fn SwarmMask.from_bits(bits: u64, count: u64) -> SwarmMask
+  pub fn SwarmMask.pick_enabled(m: SwarmMask, mut t: std.Tape) -> Option<u64>
+  pub struct Watermark
+  pub enum WatermarkDir
+  pub fn swarm_fault_mask(mut t: std.Tape, count: u64) -> SwarmMask
+  pub fn swarm_mask(mut t: std.Tape, count: u64) -> SwarmMask
+.blood/pkgs/aba798d9b2015ce8b0b00bd7c4b261c4eb4dce4e5ebe5681493b44d6226e4b0a/run.blood:
+  pub enum Check
+  pub fn Check.fail(op: str, move kind: FailureKind, detail: str) -> Check
+  pub struct Harvest
+  pub fn Harvest.internal_error(h: Harvest) -> Option<str>
+  pub fn Spec.campaign<M: Model<S, A> + Named<A>, S: std.Clone, A: std.Clone>( move s: Spec<M, S, A, Exact<M, S>>, options: CampaignOptions, ) needs { std.test.Asserts }
+  pub fn Spec.sweep<M: Model<S, A> + Named<A>, S: std.Clone, A: std.Clone>( move s: Spec<M, S, A, Exact<M, S>>, options: CampaignOptions, mode: SweepMode, ) -> Harvest
+  pub fn Spec.try_campaign<M: Model<S, A> + Named<A>, S: std.Clone, A: std.Clone>( move s: Spec<M, S, A, Exact<M, S>>, options: CampaignOptions, ) -> Proof<StepFrame>
+  pub fn Spec.walk<M: Model<S, A> + Named<A>, S: std.Clone, A: std.Clone>( s: Spec<M, S, A, Exact<M, S>>, options: WalkOptions, ) needs { std.Gen, std.test.Asserts }
+  pub enum SweepMode
+  pub fn campaign<J: Judge>(name: str, options: CampaignOptions, judge: J) -> Proof<StepFrame>
+  pub fn replay_simulate( token: str, mut reach: ReachTracker, body: |mut std.Tape, mut ReachTracker| -> Check from {}, ) -> Result<Check, str>
+  pub fn simulate( name: str, options: CampaignOptions, body: |mut std.Tape, mut ReachTracker| -> Check from {}, ) -> Proof<StepFrame>
+  pub fn simulate_with( name: str, options: CampaignOptions, mut reach: ReachTracker, body: |mut std.Tape, mut ReachTracker| -> Check from {}, ) -> Proof<StepFrame>
+  pub fn sweep<J: Judge>(name: str, options: CampaignOptions, mode: SweepMode, judge: J) -> Harvest
+.blood/pkgs/aba798d9b2015ce8b0b00bd7c4b261c4eb4dce4e5ebe5681493b44d6226e4b0a/shrink.blood:
+  pub trait Judge
+  pub fn shrink<J: Judge>(judge: J, lock: FailureId, max_steps: u64, budget: u64, move draws: Vec<u64>) -> Shrunk
+.blood/pkgs/aba798d9b2015ce8b0b00bd7c4b261c4eb4dce4e5ebe5681493b44d6226e4b0a/space.blood:
+  pub enum Arrival<A>
+  impl Eq for verify.SigEntry
+  impl Eq for verify.StateId
+  pub struct ExploreOptions
+  pub struct Explored<S, A, C>
+  impl Hash for verify.StateId
+  impl Ord for verify.StateId
+  pub struct Space<S, A, C>
+  pub fn Space.generated_edges<S, A, C>(g: Space<S, A, C>) -> u64
+  pub fn Space.get_cloned<S: std.Clone, A, C>(g: Space<S, A, C>, idx: u64) -> Option<S>
+  pub fn Space.is_exhausted<S, A, C>(g: Space<S, A, C>) -> bool
+  pub fn Space.states_len<S, A, C>(g: Space<S, A, C>) -> u64
+  pub fn Space.trace<S, A: std.Clone, C>(g: Space<S, A, C>, id: StateId) -> Vec<A>
+  pub fn Spec.explore<M: Model<S, A>, S: std.Clone + std.Eq + std.Hash, A: std.Clone, C: SymmetryMode<M, S>>( s: Spec<M, S, A, C>, options: ExploreOptions, ) -> Space<S, A, C> needs { std.test.Asserts }
+  pub fn Spec.try_explore<M: Model<S, A>, S: std.Clone + std.Eq + std.Hash, A: std.Clone, C: SymmetryMode<M, S>>( s: Spec<M, S, A, C>, options: ExploreOptions, ) -> Explored<S, A, C>
+  pub struct StateId
+  impl std.arena.Ordinal for verify.StateId
+.blood/pkgs/aba798d9b2015ce8b0b00bd7c4b261c4eb4dce4e5ebe5681493b44d6226e4b0a/statechart.blood:
+  pub enum ChartMark
+  pub struct ChartNode
+  impl Eq for verify.ChartMark
+  impl Eq for verify.ChartNode
+  pub trait Statechart
+  pub struct StatechartAttrs
+  pub fn derive_statechart(s: std.meta.Schema) -> std.meta.DerivePlan
+.blood/pkgs/aba798d9b2015ce8b0b00bd7c4b261c4eb4dce4e5ebe5681493b44d6226e4b0a/trace.blood:
+  pub struct ReplayTrace
+  pub fn Spec.format_proof<M: Model<S, A> + Named<A>, S: Clone + Eq + Statechart, A: Clone, C>( s: Spec<M, S, A, C>, suite: str, proof: Proof<A>, max_steps: Option<u64>, ) -> str
+  pub fn Spec.format_tape<M: Model<S, A> + Named<A>, S: Clone + Statechart, A: Clone, C, B>( s: Spec<M, S, A, C>, suite: str, proof: Proof<B>, max_steps: Option<u64>, ) -> str
+  pub fn Spec.replay_trace<M: Model<S, A> + Named<A>, S: Clone + Statechart, A: Clone, C>( s: Spec<M, S, A, C>, token: str, max_steps: Option<u64>, ) -> Replay<ReplayTrace>

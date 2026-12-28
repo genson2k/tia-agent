@@ -1,0 +1,525 @@
+.blood/pkgs/dd2b2259033d3be02881e6b98314ee5ef26c6b374cbe502bf49e236100c10628/caps_replies.blood:
+  pub fn Caps.apply_decoded(mut c: Caps, d: Decoder, ev: Event, input: [u8]) -> bool
+  pub fn Caps.apply_event(mut c: Caps, ev: Event) -> bool
+  pub fn Caps.apply_reply_raw(mut c: Caps, frame: [u8]) -> bool
+  impl std.Eq for terminal.KittyApcReply
+  pub struct KittyApcReply
+  impl std.Eq for terminal.KittyApcReply.Status
+  impl std.Show for terminal.KittyApcReply.Status
+  pub enum KittyApcReply.Status
+  impl std.Show for terminal.KittyApcReply
+  pub fn parse_kitty_apc_reply(frame: [u8]) -> Option<KittyApcReply>
+.blood/pkgs/dd2b2259033d3be02881e6b98314ee5ef26c6b374cbe502bf49e236100c10628/cell.blood:
+  pub const ANSI_BLACK: u8
+  pub const ANSI_BLUE: u8
+  pub const ANSI_BRIGHT_BLACK: u8
+  pub const ANSI_BRIGHT_BLUE: u8
+  pub const ANSI_BRIGHT_CYAN: u8
+  pub const ANSI_BRIGHT_GREEN: u8
+  pub const ANSI_BRIGHT_MAGENTA: u8
+  pub const ANSI_BRIGHT_RED: u8
+  pub const ANSI_BRIGHT_WHITE: u8
+  pub const ANSI_BRIGHT_YELLOW: u8
+  pub const ANSI_CYAN: u8
+  pub const ANSI_GREEN: u8
+  pub const ANSI_MAGENTA: u8
+  pub const ANSI_RED: u8
+  pub const ANSI_WHITE: u8
+  pub const ANSI_YELLOW: u8
+  pub const ATTR_BLINK: Attr
+  pub const ATTR_BOLD: Attr
+  pub const ATTR_DIM: Attr
+  pub const ATTR_HIDDEN: Attr
+  pub const ATTR_ITALIC: Attr
+  pub const ATTR_NONE: Attr
+  pub const ATTR_OVERLINE: Attr
+  pub const ATTR_REVERSE: Attr
+  pub const ATTR_STRIKE: Attr
+  pub const ATTR_UNDERCURL: Attr
+  pub const ATTR_UNDERLINE: Attr
+  pub struct Attr
+  pub const BLANK_A: u64
+  pub const BLANK_B: u64
+  pub enum Border
+  pub struct BorderGlyphs
+  pub struct Cell
+  pub enum Color
+  impl std.Default for terminal.Attr
+  impl std.Eq for terminal.Attr
+  impl std.Eq for terminal.Border
+  impl std.Eq for terminal.BorderGlyphs
+  impl std.Eq for terminal.Cell
+  impl std.Eq for terminal.Color
+  impl std.Eq for terminal.Style
+  pub struct GraphemePool
+  pub struct Grid
+  impl std.Hash for terminal.Attr
+  impl std.Hash for terminal.Border
+  impl std.Hash for terminal.Cell
+  impl std.Hash for terminal.Color
+  impl std.Hash for terminal.Style
+  impl std.Ord for terminal.Attr
+  impl std.Ord for terminal.Border
+  impl std.Ord for terminal.Cell
+  impl std.Ord for terminal.Color
+  impl std.Ord for terminal.Style
+  impl std.Show for terminal.Attr
+  impl std.Show for terminal.Border
+  impl std.Show for terminal.BorderGlyphs
+  impl std.Show for terminal.Cell
+  impl std.Show for terminal.Color
+  impl std.Show for terminal.Style
+  pub struct Style
+  pub fn ansi(idx: u8) -> Color
+  pub fn attr_has(a: Attr, flag: Attr) -> bool
+  pub fn attr_with(a: Attr, flag: Attr) -> Attr
+  pub fn attr_without(a: Attr, flag: Attr) -> Attr
+  pub fn blank_cell() -> Cell
+  pub fn border_glyphs(b: Border) -> BorderGlyphs
+  pub fn default_style() -> Style
+  pub fn hex_color(rgb24: u32) -> Color
+  pub fn is_pooled_glyph(glyph: u32) -> bool
+  pub fn pack_cell_a(glyph: u32, attr: Attr, width: u8) -> u64
+  pub fn pack_cell_a_flags(glyph: u32, attr: Attr, width: u8, flags: u16) -> u64
+  pub fn pack_cell_b(fg: Color, bg: Color) -> u64
+  pub fn pack_color(c: Color) -> u32
+  pub fn palette(idx: u8) -> Color
+  pub fn pooled_glyph_index(glyph: u32) -> u32
+  pub fn rect(x: u64, y: u64, w: u64, h: u64) -> ui.tokens.Area
+  pub fn rect_contains(r: ui.tokens.Area, col: u64, row: u64) -> bool
+  pub fn rect_empty(r: ui.tokens.Area) -> bool
+  pub fn rect_intersect(a: ui.tokens.Area, b: ui.tokens.Area) -> ui.tokens.Area
+  pub fn rgb(r: u8, g: u8, b: u8) -> Color
+  pub fn style_fg(fg: Color) -> Style
+  pub fn style_fg_bg(fg: Color, bg: Color) -> Style
+  pub fn style_full(fg: Color, bg: Color, attr: Attr) -> Style
+  pub fn unpack_attr(a: u64) -> Attr
+  pub fn unpack_bg(b: u64) -> Color
+  pub fn unpack_bg_raw(b: u64) -> u32
+  pub fn unpack_color(raw: u32) -> Color
+  pub fn unpack_fg(b: u64) -> Color
+  pub fn unpack_fg_raw(b: u64) -> u32
+  pub fn unpack_flags(a: u64) -> u16
+  pub fn unpack_glyph(a: u64) -> u32
+  pub fn unpack_style(a: u64, b: u64) -> Style
+  pub fn unpack_width(a: u64) -> u8
+.blood/pkgs/dd2b2259033d3be02881e6b98314ee5ef26c6b374cbe502bf49e236100c10628/color_caps.blood:
+  pub struct CapLab
+  pub struct CapPalette
+  pub struct Caps
+  pub fn Caps.apply_explicit_width_cpr(mut c: Caps, first_col: u16, second_col: u16) -> bool
+  pub fn Caps.apply_term_width(mut c: Caps, name: str, version: str) -> bool
+  pub fn Caps.can_write_clipboard(c: Caps) -> bool
+  pub fn Caps.has_notifications(c: Caps) -> bool
+  pub fn Caps.infer_explicit_width(mut c: Caps) -> bool
+  pub fn Caps.resolve_image_protocol(c: Caps) -> ImageProtocol
+  pub fn Caps.select_width_method(c: Caps) -> ui.tokens.WidthMethod
+  pub fn Caps.should_sync_output(c: Caps, frame: SyncFrame) -> bool
+  pub enum ColorDepth
+  pub struct Env
+  impl std.Eq for terminal.ColorDepth
+  impl std.Eq for terminal.ImageProtocol
+  impl std.Eq for terminal.Kind
+  impl std.Eq for terminal.Mux
+  impl std.Eq for terminal.NotifyProto
+  impl std.Eq for terminal.Support
+  impl std.Eq for terminal.SyncFrame
+  impl std.Eq for terminal.SyncOutputMode
+  pub struct ExtendedProbeOptions
+  pub struct Ground
+  pub fn Ground.heard(g: Ground, rgb: u32, th: ui.tokens.Theme, p: CapPalette) -> Ground
+  pub fn Host.set_palette(mut h: Host, mut e: Encoder) -> bool needs { HostSys, std.os.Libc, std.os.ExitCleanup }
+  pub enum ImageProtocol
+  pub enum Kind
+  pub enum Mux
+  pub enum NotifyProto
+  impl std.Show for terminal.ColorDepth
+  impl std.Show for terminal.ImageProtocol
+  impl std.Show for terminal.Kind
+  impl std.Show for terminal.Mux
+  impl std.Show for terminal.NotifyProto
+  impl std.Show for terminal.Support
+  impl std.Show for terminal.SyncFrame
+  impl std.Show for terminal.SyncOutputMode
+  pub enum Support
+  pub enum SyncFrame
+  pub enum SyncOutputMode
+  pub fn caps_for(term_name: str, colorterm: str, glyph: Option<str>, program: Option<str>) -> Caps
+  pub fn caps_for_env(term_name: str, colorterm: str, glyph: Option<str>, program: Option<str>, no_color: bool) -> Caps
+  pub fn caps_from_env() -> Caps needs { std.sys.Env }
+  pub fn caps_from_remote_env() -> Caps needs { std.sys.Env }
+  pub fn caps_from_remote_env_snapshot(env: Env) -> Caps
+  pub fn caps_from_term_env(env: Env) -> Caps
+  pub fn ghostty_wide_graphemes(kind: Kind, major: u16, minor: u16) -> bool
+  pub fn look_from_caps(c: Caps, theme: ui.tokens.Theme) -> Look
+  pub fn palette_define(mut e: Encoder, colors: [u32]) -> u64
+  pub fn parse_version_triple(s: str) -> (u16, u16, u16)
+  pub fn term_kind_from_name(name: str) -> Kind
+  pub fn term_kind_notify(kind: Kind) -> NotifyProto
+  pub fn term_kind_supports_octants(kind: Kind) -> bool
+  pub fn tmux_supports_graphemes(major: u16, minor: u16) -> bool
+  pub fn write_caps_probe(mut out: std.bytes.Bytes)
+  pub fn write_caps_probe_extended(mut out: std.bytes.Bytes, options: ExtendedProbeOptions)
+  pub fn write_caps_probe_options(mut out: std.bytes.Bytes, opts: HostOptions)
+  pub fn write_ground(mut out: std.bytes.Bytes, rgb: u32)
+  pub fn write_palette(e: Encoder, mut out: std.bytes.Bytes)
+.blood/pkgs/dd2b2259033d3be02881e6b98314ee5ef26c6b374cbe502bf49e236100c10628/draw.blood:
+  pub fn clear_rect(mut g: Grid, r: ui.tokens.Area, style: Style)
+  pub fn draw_box(mut g: Grid, r: ui.tokens.Area, border: Border, style: Style)
+  pub fn draw_divider_h(mut g: Grid, r: ui.tokens.Area, row: u64, border: Border, style: Style)
+  pub fn draw_divider_v(mut g: Grid, r: ui.tokens.Area, col: u64, border: Border, style: Style)
+  pub fn fill_rect(mut g: Grid, r: ui.tokens.Area, ch: std.text.Char, style: Style)
+  pub fn hline(mut g: Grid, col: u64, row: u64, len: u64, border: Border, style: Style)
+  pub fn next_cluster_piece(s: str, p0: u64, cl_end0: u64, method: ui.tokens.WidthMethod) -> (u64, u64, u64, u64)
+  pub fn put_char(mut g: Grid, col: u64, row: u64, ch: std.text.Char, style: Style)
+  pub fn put_grapheme(mut g: Grid, col: u64, row: u64, cluster: str, style: Style)
+  pub fn put_lanes(mut g: Grid, row: u64, x0: u64, a: [u64], b: [u64]) -> u64
+  pub fn put_str(mut g: Grid, col: u64, row: u64, s: str, style: Style) -> u64
+  pub fn put_str_clipped(mut g: Grid, col: u64, row: u64, max_cols: u64, s: str, style: Style) -> u64
+  pub fn put_str_fit(mut g: Grid, col: u64, row: u64, max_cols: u64, s: str, style: Style, cut: ui.tokens.Cut) -> u64
+  pub fn put_str_range(mut g: Grid, col: u64, row: u64, max_cols: u64, s: str, from: u64, to: u64, style: Style) -> u64
+  pub fn put_str_signed(mut g: Grid, x: i64, y: i64, s: str, style: Style) -> i64
+  pub fn vline(mut g: Grid, col: u64, row: u64, len: u64, border: Border, style: Style)
+.blood/pkgs/dd2b2259033d3be02881e6b98314ee5ef26c6b374cbe502bf49e236100c10628/encode.blood:
+  pub enum ClipboardTarget
+  pub enum CursorShape
+  pub struct Encoder
+  pub fn Encoder.note_resume(mut e: Encoder)
+  pub struct EncoderStats
+  impl std.Eq for terminal.ClipboardTarget
+  impl std.Eq for terminal.CursorShape
+  impl std.Eq for terminal.ProgressState
+  impl std.Hash for terminal.ClipboardTarget
+  impl std.Ord for terminal.ClipboardTarget
+  pub enum ProgramResume
+  pub struct ProgramStatus
+  pub enum ProgramStatus.BlockedKind
+  impl std.Eq for terminal.ProgramStatus.BlockedKind
+  impl std.Eq for terminal.ProgramStatus.State
+  impl std.Show for terminal.ProgramStatus.BlockedKind
+  impl std.Show for terminal.ProgramStatus.State
+  pub enum ProgramStatus.State
+  pub enum ProgressState
+  pub const SCREEN_PASSTHROUGH_CHUNK: u64
+  impl std.Show for terminal.ClipboardTarget
+  impl std.Show for terminal.CursorShape
+  impl std.Show for terminal.ProgressState
+  pub fn clipboard_sequence_size(payload_len: u64, mux: Mux) -> Option<u64>
+  pub fn diff(mut g: Grid, mut e: Encoder, mut out: std.bytes.Bytes) -> u64
+  pub fn encoder_follow(mut e: Encoder, look: Look)
+  pub fn encoder_forget(mut e: Encoder)
+  pub fn encoder_inline(mut e: Encoder)
+  pub fn encoder_on_mode(mut e: Encoder, mode: u64, value: u64)
+  pub fn frame_capacity(cols: u64, rows: u64) -> u64
+  pub fn inline_area(mut e: Encoder, rows: u64)
+  pub fn new_encoder(sync: bool) -> Encoder
+  pub fn redraw(mut g: Grid, mut e: Encoder)
+  pub fn rgb_to_ansi256_euclidean(r: u8, g: u8, b: u8) -> u8
+  pub fn stats_accounted(s: EncoderStats) -> u64
+  pub fn write_clipboard_query(mut out: std.bytes.Bytes, target: ClipboardTarget, mux: Mux)
+  pub fn write_clipboard_target( mut out: std.bytes.Bytes, target: ClipboardTarget, payload: [u8], mux: Mux, ) -> bool
+  pub fn write_cursor_color(mut out: std.bytes.Bytes, r: u8, g: u8, b: u8)
+  pub fn write_cursor_color_reset(mut out: std.bytes.Bytes)
+  pub fn write_cursor_shape(mut out: std.bytes.Bytes, shape: CursorShape)
+  pub fn write_explicit_width(mut out: std.bytes.Bytes, width: u32, text: str)
+  pub fn write_link_close(mut out: std.bytes.Bytes)
+  pub fn write_link_open(mut out: std.bytes.Bytes, id: u32, url: str)
+  pub fn write_mouse_pointer(mut out: std.bytes.Bytes, style: str) -> bool
+  pub fn write_mouse_pointer_reset(mut out: std.bytes.Bytes)
+  pub fn write_notification( mut out: std.bytes.Bytes, proto: NotifyProto, mux: Mux, title: str, body: str, id: u64, ) -> bool
+  pub fn write_notification_with_prefix( mut out: std.bytes.Bytes, proto: NotifyProto, mux: Mux, prefix: str, title: Option<str>, body: str, id: u64, ) -> bool
+  pub fn write_passthrough(mut out: std.bytes.Bytes, raw: [u8], mux: Mux)
+  pub fn write_private_mode(mut out: std.bytes.Bytes, mode: u64, on: bool)
+  pub fn write_program_resume( mut out: std.bytes.Bytes, pid: u64, time: u64, resume: ProgramResume, mac_hex: Option<str>, ) -> bool
+  pub fn write_program_resume_body( mut out: std.bytes.Bytes, pid: u64, time: u64, resume: ProgramResume, )
+  pub fn write_program_status(mut out: std.bytes.Bytes, status: ProgramStatus) -> bool
+  pub fn write_program_status_clear(mut out: std.bytes.Bytes, id: Option<str>) -> bool
+  pub fn write_program_status_query(mut out: std.bytes.Bytes)
+  pub fn write_progress(mut out: std.bytes.Bytes, state: ProgressState)
+  pub fn write_sgr(mut e: Encoder, a: u64, b: u64, mut out: std.bytes.Bytes)
+  pub fn write_title(mut out: std.bytes.Bytes, title: str)
+  pub fn write_title_osc0(mut out: std.bytes.Bytes, title: str)
+.blood/pkgs/dd2b2259033d3be02881e6b98314ee5ef26c6b374cbe502bf49e236100c10628/grid.blood:
+  pub const GRID_MAX_DIM: u64
+  pub fn cell(g: Grid, col: u64, row: u64) -> Cell requires col < g.cols && row < g.rows
+  pub fn cell_link(a: u64) -> u64
+  pub fn cell_style(g: Grid, col: u64, row: u64) -> Style requires col < g.cols && row < g.rows
+  pub fn cell_text(g: Grid, col: u64, row: u64) -> str requires col < g.cols && row < g.rows
+  pub fn cell_width(g: Grid, col: u64, row: u64) -> u8 requires col < g.cols && row < g.rows
+  pub fn clear(mut g: Grid)
+  pub fn clip_rect(g: Grid) -> ui.tokens.Area
+  pub fn commit(mut g: Grid)
+  pub fn commit_row(mut g: Grid, row: u64)
+  pub fn compact_pool(mut g: Grid)
+  pub fn damaged_row_count(g: Grid) -> u64
+  pub fn front_cell(g: Grid, col: u64, row: u64) -> Cell requires col < g.cols && row < g.rows
+  pub fn has_damage(g: Grid) -> bool
+  pub fn hide_cursor(mut g: Grid)
+  pub fn invalidate(mut g: Grid)
+  pub fn is_row_damaged(g: Grid, row: u64) -> bool
+  pub fn link_slot(mut g: Grid, url: str) -> u64
+  pub fn mark_all_damaged(mut g: Grid)
+  pub fn mark_row_damaged(mut g: Grid, row: u64)
+  pub fn maybe_compact_pool(mut g: Grid)
+  pub fn new_grid(cols: u64, rows: u64) -> Grid
+  pub fn new_pool() -> GraphemePool
+  pub fn pool_intern(mut p: GraphemePool, cluster: str) -> u32
+  pub fn pool_len(p: GraphemePool) -> u64
+  pub fn pool_str(p: GraphemePool, idx: u32) -> str
+  pub fn pop_clip(mut g: Grid)
+  pub fn push_clip(mut g: Grid, r: ui.tokens.Area)
+  pub fn put_u64(mut g: Grid, col: u64, row: u64, w: u64, v: u64, style: Style) -> u64
+  pub fn reset_clips(mut g: Grid)
+  pub fn resize(mut g: Grid, cols: u64, rows: u64)
+  pub fn row_differs(g: Grid, row: u64) -> bool
+  pub fn set_cursor(mut g: Grid, col: u64, row: u64, visible: bool)
+  pub fn settle_damage(mut g: Grid) -> u64
+  pub fn verify_damage(g: Grid) -> bool
+  pub fn verify_invariants(g: Grid) -> bool
+  pub fn write_cell_utf8(g: Grid, a: u64, mut out: std.bytes.Bytes)
+.blood/pkgs/dd2b2259033d3be02881e6b98314ee5ef26c6b374cbe502bf49e236100c10628/host.blood:
+  pub const CLIPBOARD_MAX_BYTES: u64
+  impl std.Default for terminal.Winsize
+  impl std.Eq for terminal.HostRead
+  impl std.Eq for terminal.Modes
+  impl std.Eq for terminal.RunOptions
+  impl std.Eq for terminal.Winsize
+  pub const HOST_MIN_READ_BUF: u64
+  pub const HOST_READ_SHORT_BUF: i64
+  pub struct Host
+  pub fn Host.apply(mut h: Host, mut m: Modes) -> bool needs { HostSys, std.os.Libc, std.os.ExitCleanup }
+  pub fn Host.close(move h: Host) -> i32 needs { HostSys, std.os.Libc, std.os.ExitCleanup }
+  pub fn Host.from_fds(in_fd: i32, out_fd: i32) -> Host
+  pub fn Host.inline_rows(h: Host) -> u16
+  pub fn Host.is_tty(h: Host) -> bool
+  pub fn Host.last_read_was_report(h: Host) -> bool
+  pub fn Host.now(h: Host) -> u64
+  pub fn Host.open() -> Host needs { HostSys, std.os.Libc, std.os.ExitCleanup }
+  pub fn Host.open_options(opts: HostOptions) -> Host needs { HostSys, std.os.Libc, std.os.ExitCleanup }
+  pub fn Host.options(h: Host) -> HostOptions
+  pub fn Host.read(mut h: Host, deadline: u64, mut dest: [u8]) -> i64 needs { HostSys, std.os.Libc, std.os.ExitCleanup }
+  pub fn Host.read_from(mut h: Host, fd: i32, deadline: u64, mut dest: [u8]) -> i64 needs { HostSys, std.os.Libc, std.os.ExitCleanup }
+  pub fn Host.set_cursor_color(mut h: Host, r: u8, g: u8, b: u8) -> bool needs { HostSys, std.os.Libc, std.os.ExitCleanup }
+  pub fn Host.set_cursor_shape(mut h: Host, shape: CursorShape) -> bool needs { HostSys, std.os.Libc, std.os.ExitCleanup }
+  pub fn Host.set_in_paste(mut h: Host, active: bool)
+  pub fn Host.set_inline_rows(mut h: Host, rows: u16) -> bool needs { HostSys, std.os.Libc, std.os.ExitCleanup }
+  pub fn Host.set_progress(mut h: Host, p: ProgressState) -> bool needs { HostSys, std.os.Libc, std.os.ExitCleanup }
+  pub fn Host.size(h: Host) -> Winsize needs { HostSys, std.os.Libc }
+  pub fn Host.status(h: Host) -> i32
+  pub fn Host.sync_input_deadline(mut h: Host, due: u64)
+  pub fn Host.write(mut h: Host, frame: [u8]) -> bool needs { HostSys, std.os.Libc, std.os.ExitCleanup }
+  pub struct HostOptions
+  pub extern service HostSys
+  pub struct Modes
+  pub fn Modes.hear(mut m: Modes, ev: Event, form: InputForm)
+  pub struct RunOptions
+  pub const STEP_FRAME_NS: u64
+  impl std.Show for terminal.Modes
+  impl std.Show for terminal.RunOptions
+  impl std.Show for terminal.Winsize
+  pub struct StepClock
+  pub struct Winsize
+  pub fn clip_seq(text: str) -> str
+  pub fn clip_seq_for(text: str, mux: Mux) -> str
+  pub fn host_open_fds(input: i32, output: i32, opts: HostOptions) -> Host needs { HostSys, std.os.Libc, std.os.ExitCleanup }
+  pub fn run_options() -> RunOptions needs { std.sys.Env }
+  pub fn step_clock(on: bool) -> StepClock
+  pub fn step_clock_wanted(opts: RunOptions) -> bool
+  pub fn winsize_cells(cols: u16, rows: u16) -> Winsize
+.blood/pkgs/dd2b2259033d3be02881e6b98314ee5ef26c6b374cbe502bf49e236100c10628/input.blood:
+  pub struct Decoder
+  impl std.Eq for terminal.Decoder.Options
+  pub struct Decoder.Options
+  impl std.Show for terminal.Decoder.Options
+  pub fn Decoder.needs_compact(d: Decoder) -> bool
+  pub fn Decoder.reset(mut d: Decoder, mode: ResetMode)
+  pub fn Decoder.with_options(options: Decoder.Options) -> Decoder
+  impl std.Eq for terminal.Event
+  impl std.Eq for terminal.InputForm
+  impl std.Eq for terminal.RawProtocol
+  impl std.Eq for terminal.ResetMode
+  pub enum Event
+  pub struct InputForm
+  pub enum InputMode
+  pub const KEY_BACKSPACE: u32
+  pub const KEY_DELETE: u32
+  pub const KEY_DOWN: u32
+  pub const KEY_END: u32
+  pub const KEY_ENTER: u32
+  pub const KEY_ESCAPE: u32
+  pub const KEY_F1: u32
+  pub const KEY_HOME: u32
+  pub const KEY_INSERT: u32
+  pub const KEY_KP_BEGIN: u32
+  pub const KEY_LEFT: u32
+  pub const KEY_MENU: u32
+  pub const KEY_PAGE_DOWN: u32
+  pub const KEY_PAGE_UP: u32
+  pub const KEY_PRESS: u8
+  pub const KEY_RELEASE: u8
+  pub const KEY_REPEAT: u8
+  pub const KEY_RIGHT: u32
+  pub const KEY_TAB: u32
+  pub const KEY_UP: u32
+  pub const MAX_TERM_COLS: u32
+  pub const MAX_TERM_ROWS: u32
+  pub const MOD_ALT: u8
+  pub const MOD_CAPS_LOCK: u8
+  pub const MOD_CTRL: u8
+  pub const MOD_HYPER: u8
+  pub const MOD_META: u8
+  pub const MOD_NUM_LOCK: u8
+  pub const MOD_SHIFT: u8
+  pub const MOD_SUPER: u8
+  pub const MOUSE_DRAG: u8
+  pub const MOUSE_LEAVE: u8
+  pub const MOUSE_MOVE: u8
+  pub const MOUSE_PRESS: u8
+  pub const MOUSE_RELEASE: u8
+  pub const MOUSE_SCROLL_DOWN: u8
+  pub const MOUSE_SCROLL_LEFT: u8
+  pub const MOUSE_SCROLL_RIGHT: u8
+  pub const MOUSE_SCROLL_UP: u8
+  pub const PASTE_END: u8
+  pub const PASTE_START: u8
+  pub enum RawProtocol
+  pub enum ResetMode
+  impl std.Show for terminal.Event
+  impl std.Show for terminal.InputForm
+  impl std.Show for terminal.RawProtocol
+  impl std.Show for terminal.ResetMode
+  pub fn decoder() -> Decoder
+  pub fn decoder_compact(mut d: Decoder, mut buf: std.bytes.Bytes)
+  pub fn write_kitty_keyboard(mut out: std.bytes.Bytes, flags: u64)
+  pub fn write_probe(mut out: std.bytes.Bytes)
+  pub fn write_probe_options(mut out: std.bytes.Bytes, opts: HostOptions)
+.blood/pkgs/dd2b2259033d3be02881e6b98314ee5ef26c6b374cbe502bf49e236100c10628/input/escape.blood:
+  impl std.Eq for terminal.KeyBind
+  pub fn Event.at_us_key(ev: Event, at: u32) -> bool
+  pub fn Event.binding(ev: Event, binds: Vec<KeyBind>) -> Option<u64>
+  pub fn Event.types(ev: Event, c: u32) -> bool
+  pub enum KeyBind
+  impl std.Show for terminal.KeyBind
+.blood/pkgs/dd2b2259033d3be02881e6b98314ee5ef26c6b374cbe502bf49e236100c10628/input/replies.blood:
+  impl std.Eq for terminal.ReplyKind
+  impl std.Show for terminal.ReplyKind
+.blood/pkgs/dd2b2259033d3be02881e6b98314ee5ef26c6b374cbe502bf49e236100c10628/input/stream.blood:
+  pub struct InputStream
+  pub fn InputStream.reset(mut s: InputStream, mode: ResetMode)
+  pub fn InputStream.wait_deadline(s: InputStream, deadline: u64) -> u64
+  pub fn InputStream.with_options(options: Decoder.Options) -> InputStream
+  pub fn compact_input(mut s: InputStream, mut buf: std.bytes.Bytes)
+  pub fn decode(mut s: InputStream, bytes: [u8], now: u64) -> Event
+  pub fn decode_host_report(mut s: InputStream, bytes: [u8], now: u64) -> Event
+  pub fn decoder_deadline(d: Decoder, len: u64, final: bool, now: u64) -> u64
+  pub fn decoder_expire(mut d: Decoder, now: u64)
+  pub fn input_stream() -> InputStream
+  pub fn next_event(input: [u8], mut d: Decoder, final: bool) -> Event
+  pub fn next_event_at(input: [u8], mut d: Decoder, final: bool, now: u64) -> Event
+  pub fn note_host_resize(mut s: InputStream, ws: Winsize) -> Event
+.blood/pkgs/dd2b2259033d3be02881e6b98314ee5ef26c6b374cbe502bf49e236100c10628/sanitize.blood:
+  impl std.Eq for terminal.TsanResult
+  pub fn has_term_hazard(s: str) -> bool
+  pub fn is_term_hazard(c: u32) -> bool
+  pub fn push_sanitized(mut out: std.bytes.Bytes, s: str, allow_newlines: bool)
+  pub fn push_visible(mut out: std.bytes.Bytes, s: str)
+  pub fn sanitize(s: str) -> str
+  pub fn sanitize_visible(s: str) -> str
+.blood/pkgs/dd2b2259033d3be02881e6b98314ee5ef26c6b374cbe502bf49e236100c10628/screen.blood:
+  pub struct Drawn
+  impl Eq for terminal.Drawn
+  impl Eq for terminal.Spot
+  pub fn Host.show(mut h: Host, mut u: Screen, bytes: u64) -> bool needs { HostSys, std.os.Libc, std.os.ExitCleanup }
+  pub struct Look
+  pub struct Pen
+  pub struct Screen
+  pub fn Screen.fit(mut u: Screen, cols: u16, rows: u16)
+  pub fn Screen.from_caps(caps: Caps, theme: ui.tokens.Theme, cols: u16, rows: u16) -> Screen
+  pub fn Screen.keys_from_host(mut u: Screen, h: Host)
+  pub fn Screen.keys_from_start(mut u: Screen)
+  pub fn Screen.new(look: Look, cols: u16, rows: u16) -> Screen
+  pub fn Screen.present(mut u: Screen, rev: u64) -> u64
+  pub fn Screen.read_event(mut u: Screen, input: [u8]) -> Event
+  pub fn Screen.read_event_at(mut u: Screen, input: [u8], now: u64) -> Event
+  pub fn Screen.stale(u: Screen, rev: u64) -> bool
+  pub fn Screen.wait_deadline(u: Screen, deadline: u64) -> u64
+  impl Show for terminal.Drawn
+  impl Show for terminal.Spot
+  pub struct Spot
+  pub fn ink_pen(look: Look, ink: ui.tokens.Ink, flags: u16) -> Pen
+  pub fn lift(t: ui.tokens.Tone) -> ui.tokens.Tone
+  pub fn tone_color(look: Look, t: ui.tokens.Tone) -> Color
+.blood/pkgs/dd2b2259033d3be02881e6b98314ee5ef26c6b374cbe502bf49e236100c10628/split_scrollback.blood:
+  impl std.Eq for terminal.SplitScrollback
+  pub const SPLIT_FOOTER_BOTTOM_ROW: u32
+  impl std.Show for terminal.SplitScrollback
+  pub struct SplitScrollback
+  impl std.Eq for terminal.SplitScrollback.RowEnd
+  pub enum SplitScrollback.RowEnd
+  impl std.Show for terminal.SplitScrollback.RowEnd
+  pub fn SplitScrollback.new() -> SplitScrollback
+  pub fn SplitScrollback.note_newline(mut s: SplitScrollback)
+  pub fn SplitScrollback.note_viewport_scroll(mut s: SplitScrollback, lines: u32)
+  pub fn SplitScrollback.publish_columns(mut s: SplitScrollback, columns: u32, width: u32)
+  pub fn SplitScrollback.publish_row( mut s: SplitScrollback, columns: u32, width: u32, ending: SplitScrollback.RowEnd, )
+  pub fn SplitScrollback.publish_snapshot_rows( mut s: SplitScrollback, row_count: u32, columns: u32, width: u32, ending: SplitScrollback.RowEnd, )
+  pub fn SplitScrollback.render_offset(s: SplitScrollback, surface_offset: u32) -> u32
+  pub fn SplitScrollback.render_offset_for_viewport( s: SplitScrollback, viewport_height: u32, footer_height: u32, ) -> u32
+  pub fn SplitScrollback.reset(mut s: SplitScrollback, seed_rows: u32)
+  pub fn write_split_clear_line(mut out: std.bytes.Bytes)
+  pub fn write_split_clear_row(mut out: std.bytes.Bytes, row: u32)
+  pub fn write_split_linefeeds_at_bottom(mut out: std.bytes.Bytes, lines: u32)
+  pub fn write_split_scroll_down(mut out: std.bytes.Bytes, lines: u32)
+  pub fn write_split_viewport_scroll( mut out: std.bytes.Bytes, source_top_line: u32, target_top_line: u32, scroll_lines: u32, )
+.blood/pkgs/dd2b2259033d3be02881e6b98314ee5ef26c6b374cbe502bf49e236100c10628/subcell.blood:
+  impl std.Eq for terminal.Glyphs
+  pub enum Glyphs
+  impl std.Show for terminal.Glyphs
+  pub fn ascii_dots_char(mask: u8) -> u32
+  pub fn braille_char(mask: u8) -> u32
+  pub fn braille_mask(scalar: u32) -> Option<u8>
+  pub fn dots_char(glyphs: Glyphs, mask: u8, braille: bool) -> u32
+  pub fn eighth_h_char(glyphs: Glyphs, n: u8) -> u32
+  pub fn eighth_v_char(glyphs: Glyphs, n: u8) -> u32
+  pub fn glyphs_for(glyph_override: Option<str>, term_program: Option<str>) -> Glyphs
+  pub fn glyphs_named(s: str) -> Option<Glyphs>
+  pub fn octant_char(mask: u8) -> u32
+  pub fn octant_mask(scalar: u32) -> Option<u8>
+  pub fn put_braille(mut g: Grid, col: u64, row: u64, mask: u8, style: Style)
+  pub fn put_eighth_h(mut g: Grid, col: u64, row: u64, n: u8, style: Style)
+  pub fn put_eighth_v(mut g: Grid, col: u64, row: u64, n: u8, style: Style)
+  pub fn put_octant(mut g: Grid, col: u64, row: u64, mask: u8, style: Style)
+  pub fn quadrant_char(mask: u8) -> u32
+.blood/pkgs/dd2b2259033d3be02881e6b98314ee5ef26c6b374cbe502bf49e236100c10628/wake.blood:
+  impl std.Eq for terminal.Waker
+  impl std.Show for terminal.Waker
+  pub extern service TermWakeCtlSys
+  pub shareable extern service TermWakeSys
+  pub const WAIT_EXTRA: i32
+  pub const WAIT_INPUT: i32
+  pub const WAIT_RESIZE: i32
+  pub const WAIT_RESUMED: i32
+  pub const WAIT_WAKE: i32
+  pub struct WakeChannel
+  pub fn WakeChannel.close(move ch: WakeChannel) needs { TermWakeCtlSys, std.os.Libc }
+  pub fn WakeChannel.is_open(ch: WakeChannel) -> bool
+  pub fn WakeChannel.open() -> WakeChannel needs { TermWakeCtlSys, std.os.Libc }
+  pub fn WakeChannel.status(ch: WakeChannel) -> i32
+  pub fn WakeChannel.wait(ch: WakeChannel, fd: i32, extra_fd: i32, ns: i64) -> i32 needs { TermWakeCtlSys, std.os.Libc }
+  pub fn WakeChannel.wait_host(ch: WakeChannel, mut h: Host, extra_fd: i32, ns: i64) -> i32 needs { TermWakeCtlSys, std.os.Libc }
+  pub fn WakeChannel.waker(ch: WakeChannel) -> Waker
+  pub struct Waker
+  pub fn Waker.wake(w: Waker) -> i32 needs { TermWakeSys }
+.blood/pkgs/dd2b2259033d3be02881e6b98314ee5ef26c6b374cbe502bf49e236100c10628/win_console.blood:
+  pub struct WinInputBatch
+  pub struct WinLockName
+  pub struct WinTestConsole
+  pub fn WinTestConsole.close(move tc: WinTestConsole) needs { HostSys }
+  pub fn WinTestConsole.input(tc: WinTestConsole) -> WinTestInput
+  pub fn WinTestConsole.is_open(tc: WinTestConsole) -> bool
+  pub fn WinTestConsole.open() -> WinTestConsole needs { HostSys }
+  pub shareable extern service WinTestConsoleSys
+  pub struct WinTestInput
+  pub fn WinTestInput.write_ascii(inp: WinTestInput, bytes: [u8]) -> bool needs { WinTestConsoleSys }
+  pub fn WinTestInput.write_key_up(inp: WinTestInput) -> bool needs { WinTestConsoleSys }
+  pub fn WinTestInput.write_resize(inp: WinTestInput, cols: i16, rows: i16) -> bool needs { WinTestConsoleSys }

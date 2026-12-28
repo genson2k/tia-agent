@@ -1,0 +1,303 @@
+.blood/pkgs/11e3b5231103b3a22b7a79e06893b488c899e4028f193fd193d4a3942bc6c4a6/area.blood:
+  pub struct Area
+  pub fn Area.bottom(a: Area) -> u64
+  pub fn Area.contains(a: Area, col: u64, row: u64) -> bool
+  pub fn Area.inset(a: Area, px: u16, py: u16) -> Area
+  pub fn Area.intersect(a: Area, b: Area) -> Area
+  pub fn Area.is_empty(a: Area) -> bool
+  pub fn Area.new(x: u16, y: u16, w: u16, h: u16) -> Area
+  pub fn Area.right(a: Area) -> u64
+  pub fn Area.split_left(a: Area, left_w: u16, gap: u16) -> (Area, Area)
+  pub fn Area.split_top(a: Area, top_h: u16, gap: u16) -> (Area, Area)
+  pub fn Area.zero() -> Area
+  impl std.Eq for ui.tokens.Area
+  impl std.Show for ui.tokens.Area
+.blood/pkgs/11e3b5231103b3a22b7a79e06893b488c899e4028f193fd193d4a3942bc6c4a6/bidi.blood:
+  pub const BIDI_AL: u8
+  pub const BIDI_AN: u8
+  pub const BIDI_BN: u8
+  pub const BIDI_CLASS_MASK: u8
+  pub const BIDI_CS: u8
+  pub const BIDI_EN: u8
+  pub const BIDI_ES: u8
+  pub const BIDI_ET: u8
+  pub const BIDI_L: u8
+  pub const BIDI_NSM: u8
+  pub const BIDI_ON: u8
+  pub const BIDI_ORIG_L1_RESET: u8
+  pub const BIDI_R: u8
+  pub const BIDI_RTL_MIN_CP: u32
+  pub const BIDI_WS: u8
+  pub struct BidiCluster
+  pub fn BidiCluster.finish(c: BidiCluster) -> u8
+  pub fn BidiCluster.new() -> BidiCluster
+  pub fn BidiCluster.push(mut c: BidiCluster, cp: u32)
+  impl<T: std.Storable> BidiL2 for ui.tokens.ParallelLevels<T>
+  impl BidiL2 for std.Vec<BidiRun>
+  pub struct BidiRun
+  pub fn BidiRun.is_rtl(r: BidiRun) -> bool
+  impl Eq for ui.tokens.BidiRun
+  impl Hash for ui.tokens.BidiRun
+  pub const MAX_BIDI_LEVEL: u8
+  impl Show for ui.tokens.BidiRun
+  pub fn bidi_class(cp: u32) -> u8
+  pub fn bidi_coalesce_and_reorder(levels: [u8], mut runs: Vec<BidiRun>)
+  pub fn bidi_is_isolate_formatter(cp: u32) -> bool
+  pub fn bidi_pack_class(raw_cls: u8, l1_reset: bool) -> u8
+  pub fn bidi_reorder_runs_in_place(mut runs: Vec<BidiRun>)
+  pub fn bidi_resolve_implicit_in_place(mut levels: Vec<u8>, base_rtl: bool)
+.blood/pkgs/11e3b5231103b3a22b7a79e06893b488c899e4028f193fd193d4a3942bc6c4a6/cell_bits.blood:
+  pub const ATTR_BLINK: u16
+  pub const ATTR_BOLD: u16
+  pub const ATTR_DIM: u16
+  pub const ATTR_HIDDEN: u16
+  pub const ATTR_ITALIC: u16
+  pub const ATTR_OVERLINE: u16
+  pub const ATTR_REVERSE: u16
+  pub const ATTR_STRIKE: u16
+  pub const ATTR_UNDERCURL: u16
+  pub const ATTR_UNDERLINE: u16
+  pub const CELL_ATTR_MASK: u64
+  pub const CELL_ATTR_SHIFT: u64
+  pub const CELL_BLANK: u64
+  pub const CELL_FLAGS_SHIFT: u64
+  pub const CELL_GLYPH_MASK: u64
+  pub const CELL_POOLED: u32
+  pub const CELL_WIDTH_MASK: u64
+  pub const CELL_WIDTH_SHIFT: u64
+  pub const COLOR_TAG_ANSI: u32
+  pub const COLOR_TAG_DEFAULT: u32
+  pub const COLOR_TAG_PALETTE: u32
+  pub const COLOR_TAG_RGB: u32
+  pub fn cell_a(glyph: u64, attr_bits: u64, width: u64) -> u64
+.blood/pkgs/11e3b5231103b3a22b7a79e06893b488c899e4028f193fd193d4a3942bc6c4a6/keys.blood:
+  pub const KEY_BACKSPACE: u32
+  pub const KEY_DELETE: u32
+  pub const KEY_DOWN: u32
+  pub const KEY_END: u32
+  pub const KEY_ENTER: u32
+  pub const KEY_ESCAPE: u32
+  pub const KEY_F1: u32
+  pub const KEY_HOME: u32
+  pub const KEY_INSERT: u32
+  pub const KEY_KP_BEGIN: u32
+  pub const KEY_LEFT: u32
+  pub const KEY_MENU: u32
+  pub const KEY_PAGE_DOWN: u32
+  pub const KEY_PAGE_UP: u32
+  pub const KEY_RIGHT: u32
+  pub const KEY_TAB: u32
+  pub const KEY_UP: u32
+  pub const MOD_ALT: u8
+  pub const MOD_CAPS_LOCK: u8
+  pub const MOD_CTRL: u8
+  pub const MOD_HYPER: u8
+  pub const MOD_META: u8
+  pub const MOD_NUM_LOCK: u8
+  pub const MOD_SHIFT: u8
+  pub const MOD_SUPER: u8
+.blood/pkgs/11e3b5231103b3a22b7a79e06893b488c899e4028f193fd193d4a3942bc6c4a6/kitty.blood:
+  pub const KITTY_DIACRITIC_COUNT: u64
+  pub const KITTY_PLACEHOLDER: u32
+  pub fn kitty_diacritic_index(cp: u32) -> Option<u16>
+.blood/pkgs/11e3b5231103b3a22b7a79e06893b488c899e4028f193fd193d4a3942bc6c4a6/measure.blood:
+  impl std.Eq for ui.tokens.Trim
+  impl std.Show for ui.tokens.Trim
+  pub struct Trim
+  pub fn trim(s: str, from: u64, to: u64, cols: u64, cut: Cut) -> Trim
+  pub fn trim_with(s: str, from_raw: u64, to_raw: u64, cols: u64, cut: Cut, method: WidthMethod) -> Trim
+.blood/pkgs/11e3b5231103b3a22b7a79e06893b488c899e4028f193fd193d4a3942bc6c4a6/pt64.blood:
+  impl Eq for ui.tokens.Pt64
+  impl Hash for ui.tokens.Pt64
+  impl Ord for ui.tokens.Pt64
+  pub const PT64_SCALE: i64
+  pub struct Pt64
+  pub fn Pt64.from_f32(pt: f32) -> Pt64
+  pub fn Pt64.from_pt(pt: i32) -> Pt64
+  pub fn Pt64.from_raw(raw: i64) -> Pt64
+  pub fn Pt64.to_f32(p: Pt64) -> f32
+  pub fn Pt64.to_f64(p: Pt64) -> f64
+  pub fn Pt64.zero() -> Pt64
+  impl Show for ui.tokens.Pt64
+.blood/pkgs/11e3b5231103b3a22b7a79e06893b488c899e4028f193fd193d4a3942bc6c4a6/rich_text.blood:
+  pub enum AtomAlign
+  impl Eq for ui.tokens.AtomAlign
+  impl Eq for ui.tokens.FixedMeasurer
+  impl Eq for ui.tokens.InlineAtom
+  impl Eq for ui.tokens.PositionedRun
+  impl Eq for ui.tokens.RichError
+  impl Eq for ui.tokens.RichFontMetrics
+  impl Eq for ui.tokens.RichItem
+  impl Eq for ui.tokens.RichLine
+  impl Eq for ui.tokens.TextAlign
+  impl Eq for ui.tokens.TextDirection
+  impl Eq for ui.tokens.TextOverflow
+  impl Eq for ui.tokens.TextSpan
+  impl Eq for ui.tokens.TextStyle
+  impl Eq for ui.tokens.TextWrap
+  pub struct FixedMeasurer
+  pub fn FixedMeasurer.new(char_width: i64, font_metrics: RichFontMetrics) -> FixedMeasurer
+  impl Hash for ui.tokens.AtomAlign
+  impl Hash for ui.tokens.FixedMeasurer
+  impl Hash for ui.tokens.InlineAtom
+  impl Hash for ui.tokens.PositionedRun
+  impl Hash for ui.tokens.RichError
+  impl Hash for ui.tokens.RichFontMetrics
+  impl Hash for ui.tokens.RichItem
+  impl Hash for ui.tokens.RichLine
+  impl Hash for ui.tokens.TextAlign
+  impl Hash for ui.tokens.TextDirection
+  impl Hash for ui.tokens.TextOverflow
+  impl Hash for ui.tokens.TextSpan
+  impl Hash for ui.tokens.TextStyle
+  impl Hash for ui.tokens.TextWrap
+  pub struct InlineAtom
+  impl Ord for ui.tokens.AtomAlign
+  impl Ord for ui.tokens.TextAlign
+  impl Ord for ui.tokens.TextDirection
+  impl Ord for ui.tokens.TextOverflow
+  impl Ord for ui.tokens.TextWrap
+  pub struct PositionedRun
+  pub const RICH_ELLIPSIS: str
+  pub struct RichDoc
+  pub fn RichDoc.clear(mut d: RichDoc)
+  pub fn RichDoc.new() -> RichDoc
+  pub fn RichDoc.push_atom(mut d: RichDoc, atom: InlineAtom) -> Result<u32, RichError>
+  pub fn RichDoc.push_style(mut d: RichDoc, style: TextStyle) -> Result<u16, RichError>
+  pub fn RichDoc.push_text(mut d: RichDoc, text: str, style_ix: u16) -> Result<u32, RichError>
+  pub fn RichDoc.push_text_tagged(mut d: RichDoc, text: str, style_ix: u16, tag: u32) -> Result<u32, RichError>
+  pub enum RichError
+  pub struct RichFontMetrics
+  pub fn RichFontMetrics.baseline(m: RichFontMetrics) -> i64
+  pub fn RichFontMetrics.line_height(m: RichFontMetrics) -> i64
+  pub enum RichItem
+  pub struct RichLayout
+  pub fn RichLayout.clear(mut out: RichLayout)
+  pub fn RichLayout.new() -> RichLayout
+  pub struct RichLine
+  pub trait RichMeasurer
+  impl RichMeasurer for ui.tokens.FixedMeasurer
+  impl Show for ui.tokens.AtomAlign
+  impl Show for ui.tokens.FixedMeasurer
+  impl Show for ui.tokens.InlineAtom
+  impl Show for ui.tokens.PositionedRun
+  impl Show for ui.tokens.RichError
+  impl Show for ui.tokens.RichFontMetrics
+  impl Show for ui.tokens.RichItem
+  impl Show for ui.tokens.RichLine
+  impl Show for ui.tokens.TextAlign
+  impl Show for ui.tokens.TextDirection
+  impl Show for ui.tokens.TextOverflow
+  impl Show for ui.tokens.TextSpan
+  impl Show for ui.tokens.TextStyle
+  impl Show for ui.tokens.TextWrap
+  pub const TEXT_FLAG_ITALIC: u8
+  pub const TEXT_FLAG_NONE: u8
+  pub const TEXT_FLAG_STRIKETHROUGH: u8
+  pub const TEXT_FLAG_TABULAR_NUMS: u8
+  pub const TEXT_FLAG_UNDERLINE: u8
+  pub enum TextAlign
+  pub enum TextDirection
+  pub enum TextOverflow
+  pub struct TextSpan
+  pub struct TextStyle
+  pub fn TextStyle.default() -> TextStyle
+  pub fn TextStyle.has_flag(s: TextStyle, flag: u8) -> bool
+  pub fn TextStyle.is_italic(s: TextStyle) -> bool
+  pub fn TextStyle.is_strikethrough(s: TextStyle) -> bool
+  pub fn TextStyle.is_tabular_nums(s: TextStyle) -> bool
+  pub fn TextStyle.is_underline(s: TextStyle) -> bool
+  pub fn TextStyle.with_flag(s: TextStyle, flag: u8) -> TextStyle
+  pub enum TextWrap
+  pub fn layout_rich<M: RichMeasurer>( doc: RichDoc, max_width: i64, measurer: M, mut out: RichLayout, ) -> Result<(), RichError>
+.blood/pkgs/11e3b5231103b3a22b7a79e06893b488c899e4028f193fd193d4a3942bc6c4a6/spec.blood:
+  pub const BORDER_FOCUS: f32
+  pub const BORDER_HAIRLINE: f32
+  pub const RADIUS_LG: f32
+  pub const RADIUS_MD: f32
+  pub const RADIUS_NONE: f32
+  pub const RADIUS_SM: f32
+  pub const RADIUS_XL: f32
+  pub const SPACE_2XL: f32
+  pub const SPACE_LG: f32
+  pub const SPACE_MD: f32
+  pub const SPACE_SM: f32
+  pub const SPACE_XL: f32
+  pub const SPACE_XS: f32
+  pub fn contrast_ratio(a: u32, b: u32) -> f32
+  pub fn meets_aa(fg: u32, bg: u32) -> bool
+  pub fn meets_aa_large(fg: u32, bg: u32) -> bool
+  pub fn meets_aaa(fg: u32, bg: u32) -> bool
+  pub fn relative_luminance(rgb: u32) -> f32
+.blood/pkgs/11e3b5231103b3a22b7a79e06893b488c899e4028f193fd193d4a3942bc6c4a6/text.blood:
+  pub enum Cut
+  impl std.Default for ui.tokens.TextLine
+  impl std.Eq for ui.tokens.Cut
+  impl std.Eq for ui.tokens.LineBreak
+  impl std.Eq for ui.tokens.TextLine
+  impl std.Eq for ui.tokens.WidthMethod
+  pub struct LineBreak
+  impl std.Show for ui.tokens.Cut
+  impl std.Show for ui.tokens.LineBreak
+  impl std.Show for ui.tokens.TextLine
+  impl std.Show for ui.tokens.WidthMethod
+  pub struct TextLine
+  pub enum WidthMethod
+  pub fn cluster_width_with(s: str, at: u64, end_raw: u64, method: WidthMethod) -> u64
+  pub fn fit(s: str, w: u64, cut: ui.tokens.Cut) -> str
+  pub fn fit_with(s: str, w: u64, cut: ui.tokens.Cut, method: WidthMethod) -> str
+  pub fn is_hidden_or_control(codepoint: u32) -> bool
+  pub fn next_wrapped_line(text: str, max_cols: u64, mut at: u64) -> ui.tokens.TextLine
+  pub fn next_wrapped_line_with(text: str, max_cols: u64, mut at: u64, method: WidthMethod) -> ui.tokens.TextLine
+  pub fn scalar_width(c: u32) -> u64
+  pub fn str_width_range_with(s: str, from: u64, to: u64, method: WidthMethod, tab_width: u64) -> u64
+  pub fn str_width_with(s: str, method: WidthMethod) -> u64
+  pub fn wrap_break(s: str, start: u64, limit: u64, max_cols: u64) -> ui.tokens.LineBreak
+  pub fn wrap_break_with(s: str, start: u64, limit: u64, max_cols: u64, method: WidthMethod) -> ui.tokens.LineBreak
+.blood/pkgs/11e3b5231103b3a22b7a79e06893b488c899e4028f193fd193d4a3942bc6c4a6/theme.blood:
+  pub const DARK_INKS: [InkRow; 8]
+  pub const DARK_TONES: [ToneRow; 5]
+  impl Eq for ui.tokens.FontSlot
+  impl std.Eq for ui.tokens.Ink
+  impl std.Eq for ui.tokens.Pen16
+  impl std.Eq for ui.tokens.Tok
+  impl Eq for ui.tokens.TokColor
+  impl std.Eq for ui.tokens.Tone
+  pub enum FontSlot
+  impl Hash for ui.tokens.FontSlot
+  impl std.Hash for ui.tokens.Ink
+  impl std.Hash for ui.tokens.Tok
+  impl Hash for ui.tokens.TokColor
+  impl std.Hash for ui.tokens.Tone
+  pub enum Ink
+  pub fn Ink.row(i: Ink) -> u64
+  pub struct InkRow
+  pub const LIGHT_INKS: [InkRow; 8]
+  pub const LIGHT_TONES: [ToneRow; 5]
+  impl Ord for ui.tokens.FontSlot
+  impl Ord for ui.tokens.TokColor
+  pub enum Pen16
+  impl Show for ui.tokens.FontSlot
+  impl std.Show for ui.tokens.Ink
+  impl std.Show for ui.tokens.Pen16
+  impl std.Show for ui.tokens.Tok
+  impl Show for ui.tokens.TokColor
+  impl std.Show for ui.tokens.Tone
+  pub const TOK_INK_ACCENT: TokColor
+  pub const TOK_INK_DANGER: TokColor
+  pub const TOK_INK_FAINT: TokColor
+  pub const TOK_INK_LINK: TokColor
+  pub const TOK_INK_OK: TokColor
+  pub const TOK_INK_QUIET: TokColor
+  pub const TOK_INK_TEXT: TokColor
+  pub const TOK_INK_WARN: TokColor
+  pub const TONE_SLOTS: [Tone; 5]
+  pub enum Theme
+  pub fn Theme.ink(th: Theme, i: Ink) -> InkRow
+  pub fn Theme.tone(th: Theme, t: Tone) -> ToneRow
+  pub enum Tok
+  pub fn Tok.ink(t: Tok) -> Ink
+  pub struct TokColor
+  pub enum Tone
+  pub fn Tone.slot(t: Tone) -> u64
+  pub struct ToneRow

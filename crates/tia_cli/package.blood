@@ -1,0 +1,16 @@
+Package {
+    name: "tia_cli"
+    version: "0.1.0"
+    entry: "tia_cli.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "tia_core" }
+        Dep { name: "tia_tools", caps: [.Fs, .Process, .Env] }
+        Dep { name: "tia_llm", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tia_dynamic" }
+        Dep { name: "tia_motion" }
+        Dep { name: "tia_tui", caps: [.Env, .Tty, .Stdio, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

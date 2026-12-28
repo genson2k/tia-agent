@@ -1,0 +1,575 @@
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/color.blood:
+  pub const COLOR_DEFAULT: Color
+  pub struct Color
+  pub fn Color.ansi(idx: u8) -> Color
+  pub fn Color.default() -> Color
+  pub fn Color.from_raw(raw: u32) -> Color
+  pub fn Color.hex(hex: u32) -> Color
+  pub fn Color.is_default(c: Color) -> bool
+  pub fn Color.palette(idx: u8) -> Color
+  pub fn Color.raw(c: Color) -> u32
+  pub fn Color.rgb(r: u8, g: u8, b: u8) -> Color
+  pub fn Color.tint(base: Color, overlay: Color, alpha: u8) -> Color
+  pub fn Color.to_term(c: Color) -> terminal.Color
+  impl std.Default for tui.Color
+  impl std.Eq for tui.Color
+  impl std.Hash for tui.Color
+  impl std.Ord for tui.Color
+  impl std.Show for tui.Color
+  pub fn to_term_style(foreground: Color, background: Color, attributes: u16) -> terminal.Style
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/commands.blood:
+  pub struct CommandSpec
+  impl std.Eq for tui.KeyChord
+  pub struct KeyChord
+  impl std.Show for tui.KeyChord
+  pub fn chord(code: u32, mods: u8) -> KeyChord
+  pub fn filter_commands(cmds: Vec<CommandSpec>, query: str, mut out: Vec<u64>)
+  pub fn fuzzy_score(query: str, target: str) -> Option<i64>
+  pub fn matches_chord(c: KeyChord, ev: terminal.Event) -> bool
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/engine/flex.blood:
+  pub fn tui_viol_step(pos: u64, neg: u64, pos_cap: u64, share_num: u64, min_num: u64, max_num: u64) -> (u64, u64, bool)
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/engine/focus.blood:
+  pub struct FocusState
+  pub fn FocusState.clear_hover(mut f: FocusState)
+  pub fn FocusState.new() -> FocusState
+  pub fn FocusState.next(mut f: FocusState, d: Decl) -> bool
+  pub fn FocusState.prev(mut f: FocusState, d: Decl) -> bool
+  pub fn FocusState.set(mut f: FocusState, d: Decl, target: tui.Id) -> bool
+  pub fn FocusState.sync(mut f: FocusState, d: Decl)
+  pub fn FocusState.sync_with_layout(mut f: FocusState, d: Decl, l: Laid)
+  pub fn active_trap(d: Decl) -> u32
+  pub fn active_trap_in_layout(d: Decl, l: Laid) -> u32
+  pub fn decl_fingerprint(d: Decl) -> u64
+  pub fn in_focus_scope(d: Decl, trap: u32, node: u32) -> bool
+  pub fn is_focusable(d: Decl, node: u32) -> bool
+  pub fn is_laid_overlay(l: Laid, node: u32) -> bool
+  pub fn sync_collapsed_focus(mut d: Decl, l: Laid)
+  pub fn tui_node_is_collapsed(d: Decl, l: Laid, node: u64) -> bool
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/engine/hit.blood:
+  pub fn hit_test(d: Decl, l: Laid, col: u16, row: u16) -> Option<Hit>
+  pub fn tui_scroll_content_w(d: Decl, l: Laid, idx: u64, inner_w: u64, inner_h: u64) -> u64
+  pub fn tui_scroll_has_bar(d: Decl, l: Laid, idx: u64, inner_w: u64, inner_h: u64) -> bool
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/engine/host.blood:
+  impl Eq for tui.FlushAction
+  pub fn Runtime.compact_rx<Msg>(mut rt: Runtime<Msg>)
+  pub fn Runtime.flush<Msg>(mut rt: Runtime<Msg>, mut h: terminal.Host) -> bool needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup }
+  pub fn Runtime.note_host_size<Msg>(mut rt: Runtime<Msg>, ws: terminal.Winsize)
+  pub fn Runtime.poll_host<Msg>( mut rt: Runtime<Msg>, mut h: terminal.Host, wch: terminal.WakeChannel, deadline: u64, mut scratch: [u8], ) -> i32 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup }
+  pub fn Runtime.step_bytes<Msg>(mut rt: Runtime<Msg>, bytes: [u8], now_ns: u64, mut out: Vec<terminal.Event>)
+  pub fn Runtime.step_host_bytes<Msg>(mut rt: Runtime<Msg>, bytes: [u8], is_report: bool, now_ns: u64, mut out: Vec<terminal.Event>)
+  pub fn open_host(config: RunConfig) -> terminal.Host needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup }
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/engine/metrics.blood:
+  pub fn line_bounds(text: str, start: u64, limit: u64) -> (u64, u64)
+  pub fn lower_ascii(c: u32) -> u32
+  pub fn tui_is_printable_ascii(bytes: [u8], from: u64, to: u64) -> bool
+  pub fn tui_rich_text_span(d: Decl, i: u64) -> (bool, u64, u64)
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/engine/packed.blood:
+  pub const ALIGN_CENTER: u8
+  pub const ALIGN_END: u8
+  pub const ALIGN_START: u8
+  pub const ALIGN_STRETCH: u8
+  pub const BORDER_DOUBLE: u8
+  pub const BORDER_LEFT_THICK: u8
+  pub const BORDER_LEFT_THIN: u8
+  pub const BORDER_NONE: u8
+  pub const BORDER_ROUNDED: u8
+  pub const BORDER_SINGLE: u8
+  pub const BORDER_SPLIT_THICK: u8
+  pub const BORDER_THICK: u8
+  pub const BORDER_TOP_THIN: u8
+  impl std.Eq for tui.engine.TuiStyle
+  pub const JUSTIFY_AROUND: u8
+  pub const JUSTIFY_BETWEEN: u8
+  pub const JUSTIFY_CENTER: u8
+  pub const JUSTIFY_END: u8
+  pub const JUSTIFY_START: u8
+  pub const KEY_EXTRA_MODS: u8
+  pub const KEY_MOD_MASK: u8
+  pub const OVERLAY_ABS: u8
+  pub const OVERLAY_CENTER: u8
+  pub const OVERLAY_RIGHT: u8
+  pub const OVERLAY_TOP_CENTER: u8
+  pub const OVERLAY_TOP_RIGHT: u8
+  pub const SFLAG_BACKDROP: u8
+  pub const SFLAG_CLIP: u8
+  pub const SFLAG_CUT_LEFT: u8
+  pub const SFLAG_CUT_MIDDLE: u8
+  pub const SFLAG_OVERLAY: u8
+  pub const SFLAG_TEXT_CENTER: u8
+  pub const SFLAG_TEXT_RIGHT: u8
+  pub const SFLAG_WRAP: u8
+  impl std.Show for tui.engine.TuiStyle
+  pub struct TuiStyle
+  pub fn TuiStyle.cross_align(s: TuiStyle) -> u8
+  pub fn TuiStyle.cut(s: TuiStyle) -> ui.tokens.Cut
+  pub fn TuiStyle.justify(s: TuiStyle) -> u8
+  pub fn border_insets(code: u8) -> (u8, u8, u8, u8)
+  pub fn border_is_partial(code: u8) -> bool
+  pub fn border_kind(code: u8) -> terminal.Border
+  pub fn id_mix(tag: u64, h: u64) -> u64
+  pub fn id_step(parent_bits: u64, local: u64) -> u64
+  pub fn pack_align_enum(cross: tui.Align, justify: tui.Justify) -> u8
+  pub fn pack_anchor(a: tui.Anchor) -> u8
+  pub fn pack_border(b: tui.Border) -> u8
+  pub fn pack_insets(ins: tui.Insets) -> u32
+  pub fn raw_to_term_style(fg: u32, bg: u32, attr: u16) -> terminal.Style
+  pub fn unpack_border(code: u8) -> tui.Border
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/engine/place.blood:
+  pub fn layout(d: Decl, cols: u16, rows: u16, mut l: Laid)
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/engine/raster.blood:
+  pub fn clips_children(st: TuiStyle, kind: NodeKind) -> bool
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/engine/scratch.blood:
+  pub struct PaintScratch
+  pub fn PaintScratch.clear(mut s: PaintScratch)
+  pub fn PaintScratch.new() -> PaintScratch
+  pub fn flatten_spans_append( spans: Vec<RichSpan>, attrs: Vec<u16>, lo: u64, hi: u64, mut sc: PaintScratch, mut out_spans: Vec<RichSpan>, mut out_attrs: Vec<u16>, ) -> u64
+  pub fn flatten_spans_into_scratch( spans: Vec<RichSpan>, attrs: Vec<u16>, span_off: u64, limit_s: u64, lo: u64, hi: u64, base_fg: u32, base_bg: u32, base_attr: u16, mut sc: PaintScratch, )
+  pub fn put_range( mut g: terminal.Grid, sx: i64, sy: i64, max_cols: u64, s: str, from: u64, to: u64, ts: terminal.Style, ) -> i64
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/engine/settle.blood:
+  pub const RENDER_PASSES: u8
+  pub fn Runtime.commit<Msg>(mut rt: Runtime<Msg>) -> u64
+  pub fn Runtime.paint_with_canvas<Msg>( mut rt: Runtime<Msg>, now_ns: u64, draw: |mut View<Msg>| -> (), after_paint: |tui.engine.Decl, tui.engine.Laid, mut terminal.Grid| -> (), )
+  pub fn Runtime.render<Msg>(mut rt: Runtime<Msg>, now_ns: u64, draw: |mut View<Msg>| -> ()) -> u64
+  pub fn Runtime.render_with_canvas<Msg>( mut rt: Runtime<Msg>, now_ns: u64, draw: |mut View<Msg>| -> (), after_paint: |tui.engine.Decl, tui.engine.Laid, mut terminal.Grid| -> (), ) -> u64
+  pub fn Runtime.route_event<Msg>(mut rt: Runtime<Msg>, ev: terminal.Event) -> Option<u32>
+  pub fn run<S: std.Storable, Msg: std.Portable + std.Clone + std.Storable>( mut rt: Runtime<Msg>, mut state: S, config: RunConfig, wch: terminal.WakeChannel, rx_ch: std.sync.Channel<Msg>, draw: |mut S, mut View<Msg>| -> (), on: |mut S, move Msg| -> Action, on_event: |mut S, terminal.Event, [u8]| -> Action, ) -> i32 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup }
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/engine/slab.blood:
+  pub struct CanvasSlot
+  pub struct Decl
+  pub fn Decl.clear(mut d: Decl)
+  pub fn Decl.find(d: Decl, target: tui.Id) -> u32
+  pub fn Decl.len(d: Decl) -> u64
+  pub fn Decl.new(cap: u64) -> Decl
+  pub fn Decl.node_pad_sides(d: Decl, i: u64) -> (u8, u8, u8, u8)
+  impl std.Eq for tui.engine.CanvasSlot
+  impl std.Eq for tui.engine.Hit
+  impl std.Eq for tui.engine.InputSlot
+  impl std.Eq for tui.engine.NodeKind
+  impl std.Eq for tui.engine.OverlaySlot
+  impl std.Eq for tui.engine.RichSpan
+  impl std.Eq for tui.engine.ScrollSlot
+  pub const FOCUS_ACTIVE: u8
+  pub const FOCUS_CAN: u8
+  pub const FOCUS_COLLAPSED: u8
+  pub const FOCUS_DISABLED: u8
+  pub const FOCUS_HOVERED: u8
+  pub const FOCUS_PRIMARY: u8
+  pub const FOCUS_SELECTED: u8
+  pub const FOCUS_TRAP: u8
+  pub struct Hit
+  pub struct InputSlot
+  pub struct Laid
+  pub fn Laid.clear(mut l: Laid)
+  pub fn Laid.new(cap: u64) -> Laid
+  pub fn Laid.prepare(mut l: Laid, n: u64, cols: u16, rows: u16)
+  pub const MAX_TREE_DEPTH: u64
+  pub const NO_MSG: i32
+  pub const NO_NODE: u32
+  pub enum NodeKind
+  pub struct OverlaySlot
+  pub struct RichSpan
+  pub struct ScrollSlot
+  impl std.Show for tui.engine.CanvasSlot
+  impl std.Show for tui.engine.Hit
+  impl std.Show for tui.engine.InputSlot
+  impl std.Show for tui.engine.NodeKind
+  impl std.Show for tui.engine.OverlaySlot
+  impl std.Show for tui.engine.RichSpan
+  impl std.Show for tui.engine.ScrollSlot
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/engine/surface.blood:
+  pub fn canvas_area(d: tui.engine.Decl, l: tui.engine.Laid, target: Id) -> Option<ui.tokens.Area>
+  pub fn canvas_area_by_tag(d: tui.engine.Decl, l: tui.engine.Laid, tag: u32) -> Option<ui.tokens.Area>
+  pub fn canvas_origin(d: tui.engine.Decl, l: tui.engine.Laid, target: Id) -> Option<(i64, i64)>
+  pub fn active_canvas_range(d: Decl) -> (u64, u64)
+  pub fn canvas_owner_overlay(d: Decl, node: u32) -> u32
+  pub fn node_bounds(d: Decl, l: Laid, node: u64) -> (i64, i64, ui.tokens.Area, ui.tokens.Area)
+  pub fn node_visible_inner_rect(d: Decl, l: Laid, node: u64) -> ui.tokens.Area
+  pub fn paint(d: Decl, l: Laid, theme: tui.Theme, mut g: terminal.Grid)
+  pub fn paint_base(d: Decl, l: Laid, theme: tui.Theme, mut g: terminal.Grid)
+  pub fn paint_base_with_scratch(d: Decl, l: Laid, theme: tui.Theme, mut g: terminal.Grid, mut sc: PaintScratch)
+  pub fn paint_overlay_node(d: Decl, l: Laid, theme: tui.Theme, mut g: terminal.Grid, ov: u32)
+  pub fn paint_overlays(d: Decl, l: Laid, theme: tui.Theme, mut g: terminal.Grid)
+  pub fn paint_overlays_with_scratch(d: Decl, l: Laid, theme: tui.Theme, mut g: terminal.Grid, mut sc: PaintScratch)
+  pub fn paint_with_scratch(d: Decl, l: Laid, theme: tui.Theme, mut g: terminal.Grid, mut sc: PaintScratch)
+  pub fn node_visible_rect(d: tui.engine.Decl, l: tui.engine.Laid, node: u64) -> ui.tokens.Area
+  pub fn paint_canvas(d: tui.engine.Decl, l: tui.engine.Laid, target: Id, mut g: terminal.Grid, draw: (ui.tokens.Area, mut terminal.Grid) -> ())
+  pub fn paint_each_canvas(d: tui.engine.Decl, l: tui.engine.Laid, mut g: terminal.Grid, draw: (tui.engine.CanvasSlot, ui.tokens.Area, mut terminal.Grid) -> ())
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/engine/text.blood:
+  pub fn ascii_run_end(bytes: [u8], pos: u64, se: u64, lim: u64) -> u64
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/engine/widgets.blood:
+  pub fn paint_scrollbar( d: Decl, mut g: terminal.Grid, theme: tui.Theme, l: Laid, idx: u64, slot: ScrollSlot, eff_bg: u32, sel_attr: u16, ix: i64, iy: i64, inner_w: u64, inner_h: u64, )
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/harness.blood:
+  pub struct AuditIssue
+  pub struct LayoutIssue
+  pub struct TestApp<Msg>
+  pub fn TestApp.ansi_len<Msg>(a: TestApp<Msg>) -> u64
+  pub fn TestApp.ansi_str<Msg>(a: TestApp<Msg>) -> str
+  pub fn TestApp.click<Msg>(mut a: TestApp<Msg>, col: u16, row: u16) -> Option<u32>
+  pub fn TestApp.contains<Msg>(a: TestApp<Msg>, needle: str) -> bool
+  pub fn TestApp.draw<Msg>(mut a: TestApp<Msg>, f: (mut View<Msg>) -> ()) -> u64
+  pub fn TestApp.feed_bytes<Msg>(mut a: TestApp<Msg>, bytes: [u8]) -> Vec<terminal.Event>
+  pub fn TestApp.new<Msg>(cols: u16, rows: u16) -> TestApp<Msg>
+  pub fn TestApp.new_mono<Msg>(cols: u16, rows: u16) -> TestApp<Msg>
+  pub fn TestApp.press<Msg>(mut a: TestApp<Msg>, code: u32, mods: u8) -> Option<u32>
+  pub fn TestApp.resize<Msg>(mut a: TestApp<Msg>, cols: u16, rows: u16)
+  pub fn TestApp.row<Msg>(a: TestApp<Msg>, row: u64) -> str
+  pub fn TestApp.text<Msg>(a: TestApp<Msg>) -> str
+  pub fn TestApp.tick<Msg>(mut a: TestApp<Msg>, dt_ns: u64)
+  pub fn audit_focus<Msg>(rt: Runtime<Msg>) -> Vec<AuditIssue>
+  pub fn audit_frame(d: tui.engine.Decl, l: tui.engine.Laid, g: terminal.Grid) -> Vec<AuditIssue>
+  pub fn golden_diff(want: str, got: str) -> Option<str>
+  pub fn lint_layout(d: tui.engine.Decl, l: tui.engine.Laid) -> Vec<LayoutIssue>
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/id.blood:
+  impl std.Default for tui.Id
+  impl std.Eq for tui.Id
+  impl std.Hash for tui.Id
+  pub struct Id
+  pub fn Id.child(parent: Id, name: str) -> Id
+  pub fn Id.index(parent: Id, at: u64) -> Id
+  pub fn Id.is_none(k: Id) -> bool
+  pub fn Id.none() -> Id
+  pub fn Id.root() -> Id
+  pub const NO_ID: Id
+  impl std.Ord for tui.Id
+  pub const ROOT_ID: Id
+  impl std.Show for tui.Id
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/input.blood:
+  impl std.Default for tui.TextInputOptions
+  pub enum EditKind
+  impl std.Eq for tui.EditKind
+  impl std.Eq for tui.InputAction
+  impl std.Eq for tui.InputEdit
+  impl std.Eq for tui.KeyEvent
+  impl std.Eq for tui.TextInputOptions
+  pub enum InputAction
+  pub struct InputEdit
+  pub struct KeyEvent
+  impl std.Show for tui.EditKind
+  impl std.Show for tui.InputAction
+  impl std.Show for tui.KeyEvent
+  impl std.Show for tui.TextInputOptions
+  pub struct TextInputOptions
+  pub fn TextInputOptions.resolved_attributes(o: TextInputOptions) -> u16
+  pub struct TextInputState
+  pub fn TextInputState.caret(s: TextInputState) -> u64
+  pub fn TextInputState.clear(mut s: TextInputState)
+  pub fn TextInputState.cursor_coords(mut s: TextInputState) -> (u64, u64)
+  pub fn TextInputState.handle_key(mut s: TextInputState, key: KeyEvent) -> InputAction
+  pub fn TextInputState.insert(mut s: TextInputState, text: str) -> bool
+  pub fn TextInputState.is_empty(s: TextInputState) -> bool
+  pub fn TextInputState.line_count(s: TextInputState) -> u64
+  pub fn TextInputState.multiline() -> TextInputState
+  pub fn TextInputState.paste(mut s: TextInputState, raw: str) -> bool
+  pub fn TextInputState.redo_len(s: TextInputState) -> u64
+  pub fn TextInputState.replace_range(mut s: TextInputState, start: u64, end: u64, text: str) -> bool
+  pub fn TextInputState.rev(s: TextInputState) -> u64
+  pub fn TextInputState.set_history_limit(mut s: TextInputState, limit: ui.doc.HistoryLimit)
+  pub fn TextInputState.set_text(mut s: TextInputState, move text: str)
+  pub fn TextInputState.set_width_method(mut s: TextInputState, method: ui.tokens.WidthMethod)
+  pub fn TextInputState.single_line() -> TextInputState
+  pub fn TextInputState.sync_scroll(mut s: TextInputState, view_w: u16, view_h: u16)
+  pub fn TextInputState.sync_scroll_with(mut s: TextInputState, view_w: u16, view_h: u16, method: ui.tokens.WidthMethod)
+  pub fn TextInputState.take_last_edit(mut s: TextInputState) -> Option<InputEdit>
+  pub fn TextInputState.text(s: TextInputState) -> str
+  pub fn TextInputState.undo_len(s: TextInputState) -> u64
+  pub fn TextInputState.with_history_limit(move s: TextInputState, limit: ui.doc.HistoryLimit) -> TextInputState
+  pub fn TextInputState.with_text(move s: TextInputState, move text: str) -> TextInputState
+  pub fn text_input<Msg>(mut v: View<Msg>, key: str, mut state: TextInputState, placeholder: str, options: TextInputOptions = TextInputOptions {})
+  pub fn text_input_themed<Msg>( mut v: View<Msg>, key: str, mut state: TextInputState, placeholder: str, options: TextInputOptions = TextInputOptions {}, )
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/kit/chrome.blood:
+  pub struct KeyHint
+  pub struct TabItem
+  pub fn card<Msg>(mut v: tui.View<Msg>, key: str, layout: tui.Box = tui.Box {}, body: (mut tui.View<Msg>) -> ())
+  pub fn emit_title<Msg>(mut v: tui.View<Msg>, title: str)
+  pub fn key_hints<Msg>(mut v: tui.View<Msg>, key: str, hints: Vec<KeyHint>)
+  pub fn panel<Msg>(mut v: tui.View<Msg>, key: str, title: str, layout: tui.Box = tui.Box {}, body: (mut tui.View<Msg>) -> ())
+  pub fn resolve_card_box(layout: tui.Box, th: tui.Theme) -> tui.Box
+  pub fn resolve_panel_box(layout: tui.Box, th: tui.Theme) -> tui.Box
+  pub fn status_bar<Msg>(mut v: tui.View<Msg>, key: str, left: str, right: str)
+  pub fn tabs<Msg>(mut v: tui.View<Msg>, key: str, items: Vec<TabItem>, active: u64)
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/kit/dialog.blood:
+  pub struct ConfirmOptions
+  pub fn confirm_dialog<Msg>( mut v: tui.View<Msg>, key: str, title: str, prompt: str, move on_ok: Msg, move on_cancel: Msg, options: ConfirmOptions = ConfirmOptions {}, )
+  pub fn modal<Msg>(mut v: tui.View<Msg>, key: str, title: str, options: tui.Overlay = tui.Overlay {}, body: (mut tui.View<Msg>) -> ())
+  pub fn resolve_modal_overlay(overlay: tui.Overlay, th: tui.Theme) -> tui.Overlay
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/kit/feedback.blood:
+  impl std.Eq for tui.kit.SpinnerStyle
+  impl std.Eq for tui.kit.ToastKind
+  impl std.Show for tui.kit.SpinnerStyle
+  impl std.Show for tui.kit.ToastKind
+  pub enum SpinnerStyle
+  pub enum ToastKind
+  pub fn spinner_glyph(frame: u64, style: SpinnerStyle = SpinnerStyle.Braille) -> str
+  pub fn toast<Msg>(mut v: tui.View<Msg>, key: str, kind: ToastKind, msg: str)
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/kit/table.blood:
+  impl std.Eq for tui.kit.TableSort
+  impl std.Eq for tui.kit.TableState
+  impl std.Show for tui.kit.TableSort
+  impl std.Show for tui.kit.TableState
+  pub struct TableCol
+  pub struct TableSort
+  pub struct TableState
+  pub fn TableState.clamp(mut st: TableState, row_count: u64, view_rows: u64)
+  pub fn TableState.handle_key(mut st: TableState, ev: terminal.Event, row_count: u64, view_rows: u64) -> bool
+  pub fn TableState.move_by(mut st: TableState, delta: i64, row_count: u64, view_rows: u64) -> bool
+  pub fn TableState.new() -> TableState
+  pub fn TableState.select(mut st: TableState, idx: u64, row_count: u64, view_rows: u64)
+  pub fn TableState.toggle_sort(mut st: TableState, cols: Vec<TableCol>, col: u64) -> bool
+  pub fn TableState.visible_bounds(st: TableState, row_count: u64, view_rows: u64) -> (u64, u64)
+  pub fn table_cell<Msg>(mut v: tui.View<Msg>, text: str, col: TableCol, foreground: tui.Color, attributes: u16)
+  pub fn table_header<Msg>(mut v: tui.View<Msg>, key: str, cols: Vec<TableCol>, st: TableState, gap: u8)
+  pub fn table_resolve_widths(cols: Vec<TableCol>, rows: Vec<Vec<str>>, st: TableState) -> Vec<TableCol>
+  pub fn table_resolve_widths_with( cols: Vec<TableCol>, rows: Vec<Vec<str>>, st: TableState, method: ui.tokens.WidthMethod, ) -> Vec<TableCol>
+  pub fn table_row<Msg>(mut v: tui.View<Msg>, row_idx: u64, selected: bool, gap: u8, body: (mut tui.View<Msg>) -> ())
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/leaves.blood:
+  pub fn View.badge<Msg>(mut v: View<Msg>, label: str, style: Style = Style {})
+  pub fn View.button<Msg>(mut v: View<Msg>, key: str, label: str, move on_press: Msg, options: ButtonOptions = ButtonOptions {})
+  pub fn View.canvas<Msg>(mut v: View<Msg>, key: str, options: CanvasOptions = CanvasOptions {})
+  pub fn View.divider<Msg>(mut v: View<Msg>, options: DividerOptions = DividerOptions {})
+  pub fn View.input_box<Msg>(mut v: View<Msg>, key: str, display_text: str, options: InputOptions = InputOptions {})
+  pub fn View.input_span<Msg>(mut v: View<Msg>, byte_off: u32, byte_len: u32, style: Style = Style {})
+  pub fn View.on_backdrop_click<Msg>(mut v: View<Msg>, move msg: Msg)
+  pub fn View.on_click<Msg>(mut v: View<Msg>, move msg: Msg)
+  pub fn View.on_hover<Msg>(mut v: View<Msg>, move msg: Msg)
+  pub fn View.progress<Msg>(mut v: View<Msg>, options: ProgressOptions = ProgressOptions {})
+  pub fn View.spacer<Msg>(mut v: View<Msg>, width: Sizing, height: Sizing)
+  pub fn View.span<Msg>(mut v: View<Msg>, s: str, style: Style = Style {})
+  pub fn View.text<Msg>(mut v: View<Msg>, s: str, options: TextOptions = TextOptions {})
+  pub fn View.text_untrusted<Msg>(mut v: View<Msg>, s: str, options: TextOptions = TextOptions {})
+  pub fn View.text_with_suffix<Msg>(mut v: View<Msg>, s: str, suffix: str, options: TextOptions = TextOptions {})
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/runtime.blood:
+  pub enum Action
+  impl std.Eq for tui.Action
+  pub struct RunConfig
+  pub struct Runtime<Msg>
+  pub fn Runtime.capture_row<Msg>(rt: Runtime<Msg>, row: u64) -> str
+  pub fn Runtime.capture_text<Msg>(rt: Runtime<Msg>) -> str
+  pub fn Runtime.clear_focus<Msg>(mut rt: Runtime<Msg>)
+  pub fn Runtime.clear_hover<Msg>(mut rt: Runtime<Msg>)
+  pub fn Runtime.find_node<Msg>(rt: Runtime<Msg>, id: Id) -> Option<u32>
+  pub fn Runtime.hit_chain_contains<Msg>(rt: Runtime<Msg>, col: u16, row: u16, id: Id) -> bool
+  pub fn Runtime.hit_node_at<Msg>(rt: Runtime<Msg>, col: u16, row: u16) -> Option<tui.engine.Hit>
+  pub fn Runtime.hovered_contains<Msg>(rt: Runtime<Msg>, id: Id) -> bool
+  pub fn Runtime.hovered_id<Msg>(rt: Runtime<Msg>) -> Id
+  pub fn Runtime.is_dirty<Msg>(rt: Runtime<Msg>) -> bool
+  pub fn Runtime.last_len<Msg>(rt: Runtime<Msg>) -> u64
+  pub fn Runtime.mark_dirty<Msg>(mut rt: Runtime<Msg>)
+  pub fn Runtime.msg_at<Msg: std.Clone>(rt: Runtime<Msg>, ix: u32) -> Option<Msg>
+  pub fn Runtime.new<Msg>(cols: u16, rows: u16, mode: ui.tokens.Theme, caps: terminal.Caps, config: RunConfig) -> Runtime<Msg>
+  pub fn Runtime.node_click_msg<Msg>(rt: Runtime<Msg>, node: u32) -> Option<u32>
+  pub fn Runtime.node_count<Msg>(rt: Runtime<Msg>) -> u64
+  pub fn Runtime.node_has_hover_msg<Msg>(rt: Runtime<Msg>, node: u32) -> bool
+  pub fn Runtime.node_id<Msg>(rt: Runtime<Msg>, node: u32) -> Id
+  pub fn Runtime.node_inner_rect<Msg>(rt: Runtime<Msg>, id: Id) -> Option<ui.tokens.Area>
+  pub fn Runtime.node_kind<Msg>(rt: Runtime<Msg>, node: u32) -> Option<tui.engine.NodeKind>
+  pub fn Runtime.node_parent<Msg>(rt: Runtime<Msg>, node: u32) -> Option<u32>
+  pub fn Runtime.node_rect<Msg>(rt: Runtime<Msg>, id: Id) -> Option<ui.tokens.Area>
+  pub fn Runtime.node_rect_at<Msg>(rt: Runtime<Msg>, node: u32) -> Option<ui.tokens.Area>
+  pub fn Runtime.resize<Msg>(mut rt: Runtime<Msg>, cols: u16, rows: u16)
+  pub fn Runtime.set_cursor_shape<Msg>(mut rt: Runtime<Msg>, s: terminal.CursorShape)
+  pub fn Runtime.set_ground_follow<Msg>(mut rt: Runtime<Msg>, follow: bool)
+  pub fn Runtime.set_mode<Msg>(mut rt: Runtime<Msg>, mode: ui.tokens.Theme)
+  pub fn Runtime.set_progress<Msg>(mut rt: Runtime<Msg>, p: terminal.ProgressState)
+  pub fn Runtime.set_theme<Msg>(mut rt: Runtime<Msg>, theme: Theme)
+  pub fn Runtime.set_title<Msg>(mut rt: Runtime<Msg>, title: str)
+  pub fn Runtime.theme<Msg>(rt: Runtime<Msg>) -> Theme
+  impl std.Show for tui.Action
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/style.blood:
+  pub enum Align
+  pub enum Anchor
+  pub enum Axis
+  pub enum Border
+  pub fn Border.insets(b: Border) -> Insets
+  pub fn Border.is_partial(b: Border) -> bool
+  pub fn Border.to_term(b: Border) -> terminal.Border
+  pub struct Box
+  pub fn Box.fill() -> Box
+  pub fn Box.fixed(width: u16, height: u16) -> Box
+  pub fn Box.hug() -> Box
+  pub fn Box.row(gap: u8) -> Box
+  pub fn Box.to_overlay(b: Box) -> Overlay
+  pub fn Box.to_scroll(b: Box) -> Scroll
+  pub struct ButtonOptions
+  pub fn ButtonOptions.resolved_attributes(o: ButtonOptions) -> u16
+  pub struct CanvasOptions
+  impl std.Default for tui.Box
+  impl std.Default for tui.ButtonOptions
+  impl std.Default for tui.CanvasOptions
+  impl std.Default for tui.DividerOptions
+  impl std.Default for tui.InputOptions
+  impl std.Default for tui.Insets
+  impl std.Default for tui.Overlay
+  impl std.Default for tui.ProgressOptions
+  impl std.Default for tui.Scroll
+  impl std.Default for tui.Style
+  impl std.Default for tui.TextOptions
+  pub struct DividerOptions
+  pub enum Emphasis
+  impl std.Eq for tui.Align
+  impl std.Eq for tui.Anchor
+  impl std.Eq for tui.Axis
+  impl std.Eq for tui.Border
+  impl std.Eq for tui.Box
+  impl std.Eq for tui.ButtonOptions
+  impl std.Eq for tui.CanvasOptions
+  impl std.Eq for tui.DividerOptions
+  impl std.Eq for tui.Emphasis
+  impl std.Eq for tui.InputOptions
+  impl std.Eq for tui.Insets
+  impl std.Eq for tui.Justify
+  impl std.Eq for tui.Overlay
+  impl std.Eq for tui.ProgressOptions
+  impl std.Eq for tui.Scroll
+  impl std.Eq for tui.Sizing
+  impl std.Eq for tui.Style
+  impl std.Eq for tui.TextAlign
+  impl std.Eq for tui.TextOptions
+  impl std.Hash for tui.Align
+  impl std.Hash for tui.Anchor
+  impl std.Hash for tui.Axis
+  impl std.Hash for tui.Border
+  impl std.Hash for tui.Emphasis
+  impl std.Hash for tui.Insets
+  impl std.Hash for tui.Justify
+  impl std.Hash for tui.Sizing
+  impl std.Hash for tui.Style
+  impl std.Hash for tui.TextAlign
+  pub struct InputOptions
+  pub fn InputOptions.resolved_attributes(o: InputOptions) -> u16
+  pub struct Insets
+  pub fn Insets.all(cells: u8) -> Insets
+  pub fn Insets.x(horizontal: u8) -> Insets
+  pub fn Insets.xy(horizontal: u8, vertical: u8) -> Insets
+  pub fn Insets.y(vertical: u8) -> Insets
+  pub fn Insets.zero() -> Insets
+  pub enum Justify
+  pub struct Overlay
+  pub fn Overlay.to_box(o: Overlay) -> Box
+  pub struct ProgressOptions
+  pub struct Scroll
+  pub fn Scroll.to_box(s: Scroll) -> Box
+  impl std.Show for tui.Align
+  impl std.Show for tui.Anchor
+  impl std.Show for tui.Axis
+  impl std.Show for tui.Border
+  impl std.Show for tui.Box
+  impl std.Show for tui.ButtonOptions
+  impl std.Show for tui.CanvasOptions
+  impl std.Show for tui.DividerOptions
+  impl std.Show for tui.Emphasis
+  impl std.Show for tui.InputOptions
+  impl std.Show for tui.Insets
+  impl std.Show for tui.Justify
+  impl std.Show for tui.Overlay
+  impl std.Show for tui.ProgressOptions
+  impl std.Show for tui.Scroll
+  impl std.Show for tui.Sizing
+  impl std.Show for tui.Style
+  impl std.Show for tui.TextAlign
+  impl std.Show for tui.TextOptions
+  pub enum Sizing
+  pub fn Sizing.fill() -> Sizing
+  pub fn Sizing.fill_weight(weight: u8) -> Sizing
+  pub fn Sizing.fixed(cells: u16) -> Sizing
+  pub fn Sizing.hug() -> Sizing
+  pub fn Sizing.percent(percent: u8) -> Sizing
+  pub struct Style
+  pub fn Style.from_pen(pen: InkPen) -> Style
+  pub fn Style.plain() -> Style
+  pub fn Style.resolved_attributes(s: Style) -> u16
+  pub fn Style.to_text(s: Style) -> TextOptions
+  pub enum TextAlign
+  pub struct TextOptions
+  pub fn TextOptions.resolved_attributes(o: TextOptions) -> u16
+  pub fn TextOptions.to_style(o: TextOptions) -> Style
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/theme.blood:
+  impl std.Eq for tui.InkPen
+  pub struct InkPen
+  impl std.Show for tui.InkPen
+  pub struct Theme
+  pub fn Theme.dark(depth: terminal.ColorDepth) -> Theme
+  pub fn Theme.from(mode: ui.tokens.Theme, depth: terminal.ColorDepth) -> Theme
+  pub fn Theme.from_ground(mode: ui.tokens.Theme, depth: terminal.ColorDepth, ground: terminal.Ground) -> Theme
+  pub fn Theme.ink(t: Theme, ink: ui.tokens.Ink) -> InkPen
+  pub fn Theme.light(depth: terminal.ColorDepth) -> Theme
+  pub fn Theme.tone(t: Theme, tone: ui.tokens.Tone) -> Color
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/view.blood:
+  pub linear struct Group
+  pub linear struct IdScope
+  pub linear struct RichGroup
+  pub struct View<Msg>
+  pub fn View.box<Msg>(mut v: View<Msg>, b: Box = Box {}, body: (mut View<Msg>) -> ())
+  pub fn View.box_keyed<Msg>(mut v: View<Msg>, key: str, b: Box = Box {}, body: (mut View<Msg>) -> ())
+  pub fn View.child_id<Msg>(v: View<Msg>, key: str) -> Id
+  pub fn View.col<Msg>(mut v: View<Msg>, b: Box = Box {}, body: (mut View<Msg>) -> ())
+  pub fn View.col_keyed<Msg>(mut v: View<Msg>, key: str, b: Box = Box {}, body: (mut View<Msg>) -> ())
+  pub fn View.color_depth<Msg>(v: View<Msg>) -> terminal.ColorDepth
+  pub fn View.end<Msg>(mut v: View<Msg>, move g: Group)
+  pub fn View.end_rich<Msg>(mut v: View<Msg>, move g: RichGroup)
+  pub fn View.finish_build<Msg>(mut v: View<Msg>)
+  pub fn View.height<Msg>(mut v: View<Msg>) -> u16
+  pub fn View.hovered<Msg>(v: View<Msg>) -> Id
+  pub fn View.indexed<Msg>(mut v: View<Msg>, at: u64, body: (mut View<Msg>) -> ())
+  pub fn View.is_focused<Msg>(v: View<Msg>, id: Id) -> bool
+  pub fn View.is_hovered<Msg>(v: View<Msg>, id: Id) -> bool
+  pub fn View.is_hovered_exact<Msg>(v: View<Msg>, id: Id) -> bool
+  pub fn View.keyed<Msg>(mut v: View<Msg>, key: str, body: (mut View<Msg>) -> ())
+  pub fn View.last_focused<Msg>(v: View<Msg>) -> bool
+  pub fn View.last_hovered<Msg>(v: View<Msg>) -> bool
+  pub fn View.last_id<Msg>(v: View<Msg>) -> Id
+  pub fn View.last_node_index<Msg>(v: View<Msg>) -> Option<u32>
+  pub fn View.mouse_col<Msg>(v: View<Msg>) -> i16
+  pub fn View.mouse_row<Msg>(v: View<Msg>) -> i16
+  pub fn View.new<Msg>(cap: u64, cols: u16, rows: u16, theme: Theme) -> View<Msg>
+  pub fn View.now<Msg>(v: View<Msg>) -> u64
+  pub fn View.open_box<Msg>(mut v: View<Msg>, b: Box = Box {}) -> Group
+  pub fn View.open_box_keyed<Msg>(mut v: View<Msg>, key: str, b: Box = Box {}) -> Group
+  pub fn View.open_col<Msg>(mut v: View<Msg>, b: Box = Box {}) -> Group
+  pub fn View.open_col_keyed<Msg>(mut v: View<Msg>, key: str, b: Box = Box {}) -> Group
+  pub fn View.open_overlay<Msg>(mut v: View<Msg>, key: str, overlay: Overlay = Overlay {}) -> Group
+  pub fn View.open_rich<Msg>(mut v: View<Msg>, options: TextOptions = TextOptions {}) -> RichGroup
+  pub fn View.open_row<Msg>(mut v: View<Msg>, b: Box = Box {}) -> Group
+  pub fn View.open_row_keyed<Msg>(mut v: View<Msg>, key: str, b: Box = Box {}) -> Group
+  pub fn View.open_scroll<Msg>(mut v: View<Msg>, key: str, scroll: Scroll = Scroll {}) -> Group
+  pub fn View.overlay<Msg>(mut v: View<Msg>, key: str, overlay: Overlay = Overlay {}, body: (mut View<Msg>) -> ())
+  pub fn View.pop_scope<Msg>(mut v: View<Msg>, move tok: IdScope)
+  pub fn View.push_index<Msg>(mut v: View<Msg>, at: u64) -> IdScope
+  pub fn View.push_key<Msg>(mut v: View<Msg>, key: str) -> IdScope
+  pub fn View.reset<Msg>(mut v: View<Msg>, cols: u16, rows: u16, now_ns: u64, focused: Id, hovered: Id, theme: Theme)
+  pub fn View.rich<Msg>(mut v: View<Msg>, options: TextOptions = TextOptions {}, body: (mut View<Msg>) -> ())
+  pub fn View.row<Msg>(mut v: View<Msg>, b: Box = Box {}, body: (mut View<Msg>) -> ())
+  pub fn View.row_keyed<Msg>(mut v: View<Msg>, key: str, b: Box = Box {}, body: (mut View<Msg>) -> ())
+  pub fn View.scope_hovered<Msg>(v: View<Msg>) -> bool
+  pub fn View.scope_id<Msg>(v: View<Msg>) -> Id
+  pub fn View.scroll<Msg>(mut v: View<Msg>, key: str, scroll: Scroll = Scroll {}, body: (mut View<Msg>) -> ())
+  pub fn View.set_hover_state<Msg>(mut v: View<Msg>, chain: Vec<Id>, col: i16, row: i16)
+  pub fn View.swap_theme<Msg>(mut v: View<Msg>, move next: Theme) -> Theme
+  pub fn View.theme<Msg>(v: View<Msg>) -> Theme
+  pub fn View.width<Msg>(mut v: View<Msg>) -> u16
+  pub fn View.with_theme<Msg>(mut v: View<Msg>, next: Theme, body: (mut View<Msg>) -> ())
+.blood/pkgs/2b9a96f6f99c71db88abdb5be056ddd2975a1f3951d214d05a2886ff81d19d55/vlist.blood:
+  impl std.Eq for tui.Seek
+  impl std.Eq for tui.VisibleRange
+  pub struct Seek
+  impl std.Show for tui.Seek
+  impl std.Show for tui.VisibleRange
+  pub struct VList
+  pub fn VList.clear(mut l: VList)
+  pub fn VList.height(l: VList, row: u64) -> i64
+  pub fn VList.is_following_tail(l: VList) -> bool
+  pub fn VList.len(l: VList) -> u64
+  pub fn VList.new(cap: u64) -> VList
+  pub fn VList.offset(l: VList) -> i64
+  pub fn VList.pop(mut l: VList) -> bool
+  pub fn VList.prepend(mut l: VList, h: i64) -> bool
+  pub fn VList.push(mut l: VList, h: i64) -> bool
+  pub fn VList.scroll_by(mut l: VList, dy: i64, viewport_h: i64)
+  pub fn VList.scroll_to(mut l: VList, y: i64, viewport_h: i64)
+  pub fn VList.seek(l: VList, y: i64) -> Seek
+  pub fn VList.set_follow_tail(mut l: VList, on: bool, viewport_h: i64)
+  pub fn VList.set_height(mut l: VList, row: u64, h: i64) -> bool
+  pub fn VList.top(l: VList, row: u64) -> i64
+  pub fn VList.total_rows(l: VList) -> i64
+  pub fn VList.truncate(mut l: VList, new_len: u64)
+  pub fn VList.visible_range(l: VList, viewport_h: i64, overscan: u64) -> VisibleRange
+  pub struct VisibleRange

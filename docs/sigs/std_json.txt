@@ -1,0 +1,313 @@
+std/json.blood:
+  pub struct std.json.Attrs
+  pub struct std.json.Bad
+  pub fn std.json.Bad.format(b: std.json.Bad) -> str
+  pub fn std.json.Bad.format_in(b: std.json.Bad, src: [u8]) -> str
+  pub fn std.json.Bad.location(b: std.json.Bad, src: [u8]) -> std.json.Location
+  pub fn std.json.Bad.offset(b: std.json.Bad) -> u64
+  pub fn std.json.Bad.path(b: std.json.Bad) -> Option<str>
+  impl std.Eq for std.json.Bad
+  impl std.Eq for std.json.Location
+  impl std.Eq for std.json.Token
+  pub struct std.json.Location
+  impl std.Show for std.json.Bad
+  impl std.Show for std.json.Location
+  impl std.Show for std.json.Token
+  pub enum std.json.Token
+  pub fn std.json.decode<T: std.Json>(text: str) -> T fails { std.json.Bad }
+  pub fn std.json.decode_bytes<T: std.Json>(bytes: [u8]) -> T fails { std.json.Bad }
+  pub fn std.json.encode<T: std.Json>(x: T) -> str
+  pub fn std.json.get_str(bytes: [u8], mut at: u64) -> str fails { std.json.Bad }
+  pub fn std.json.get_str_bytes(bytes: [u8], mut at: u64) -> std.bytes.Bytes fails { std.json.Bad }
+  pub fn std.json.skip_unit_variant(bytes: [u8], mut at: u64, depth: u64, name: str) fails { std.json.Bad }
+std/json/cursor.blood:
+  pub struct std.json.Cursor
+  pub fn std.json.Cursor.as_bool(c: std.json.Cursor) -> bool fails { std.json.Bad }
+  pub fn std.json.Cursor.as_f64(c: std.json.Cursor) -> f64 fails { std.json.Bad }
+  pub fn std.json.Cursor.as_i64(c: std.json.Cursor) -> i64 fails { std.json.Bad }
+  pub fn std.json.Cursor.as_null(c: std.json.Cursor) fails { std.json.Bad }
+  pub fn std.json.Cursor.as_str(c: std.json.Cursor) -> str fails { std.json.Bad }
+  pub fn std.json.Cursor.as_str_raw(c: std.json.Cursor) -> [u8] fails { std.json.Bad }
+  pub fn std.json.Cursor.as_u64(c: std.json.Cursor) -> u64 fails { std.json.Bad }
+  pub fn std.json.Cursor.at_end(c: std.json.Cursor) -> bool
+  pub fn std.json.Cursor.bool_or(c: std.json.Cursor, key: str, fallback: bool) -> bool fails { std.json.Bad }
+  pub fn std.json.Cursor.decode<T: std.Json>(c: std.json.Cursor) -> T fails { std.json.Bad }
+  pub fn std.json.Cursor.f64_or(c: std.json.Cursor, key: str, fallback: f64) -> f64 fails { std.json.Bad }
+  pub fn std.json.Cursor.field(c: std.json.Cursor, key: str) -> std.json.Cursor fails { std.json.Bad }
+  pub fn std.json.Cursor.get_field(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> fails { std.json.Bad }
+  pub fn std.json.Cursor.i64_or(c: std.json.Cursor, key: str, fallback: i64) -> i64 fails { std.json.Bad }
+  pub fn std.json.Cursor.index(c: std.json.Cursor, i: u64) -> std.json.Cursor fails { std.json.Bad }
+  pub fn std.json.Cursor.kind(c: std.json.Cursor) -> std.json.Kind fails { std.json.Bad }
+  pub fn std.json.Cursor.new(src: [u8]) -> std.json.Cursor
+  pub fn std.json.Cursor.next_doc(mut c: std.json.Cursor) -> Option<std.json.Cursor> fails { std.json.Bad }
+  pub fn std.json.Cursor.next_elem(mut c: std.json.Cursor) -> Option<std.json.Cursor> fails { std.json.Bad }
+  pub fn std.json.Cursor.next_field(mut c: std.json.Cursor) -> Option<std.json.Field> fails { std.json.Bad }
+  pub fn std.json.Cursor.offset(c: std.json.Cursor) -> u64
+  pub fn std.json.Cursor.opt_bool(c: std.json.Cursor, key: str) -> Option<bool> fails { std.json.Bad }
+  pub fn std.json.Cursor.opt_f64(c: std.json.Cursor, key: str) -> Option<f64> fails { std.json.Bad }
+  pub fn std.json.Cursor.opt_field(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> fails { std.json.Bad }
+  pub fn std.json.Cursor.opt_i64(c: std.json.Cursor, key: str) -> Option<i64> fails { std.json.Bad }
+  pub fn std.json.Cursor.opt_str(c: std.json.Cursor, key: str) -> Option<str> fails { std.json.Bad }
+  pub fn std.json.Cursor.opt_str_raw(c: std.json.Cursor, key: str) -> Option<[u8]> fails { std.json.Bad }
+  pub fn std.json.Cursor.opt_u64(c: std.json.Cursor, key: str) -> Option<u64> fails { std.json.Bad }
+  pub fn std.json.Cursor.raw(c: std.json.Cursor) -> [u8] fails { std.json.Bad }
+  pub fn std.json.Cursor.skip_value(mut c: std.json.Cursor) fails { std.json.Bad }
+  pub fn std.json.Cursor.str_or(c: std.json.Cursor, key: str, fallback: str) -> str fails { std.json.Bad }
+  pub fn std.json.Cursor.to_pull(c: std.json.Cursor) -> std.json.Pull fails { std.json.Bad }
+  pub fn std.json.Cursor.u64_or(c: std.json.Cursor, key: str, fallback: u64) -> u64 fails { std.json.Bad }
+  impl std.Eq for std.json.Kind
+  pub struct std.json.Field
+  pub fn std.json.Field.key_eq(f: std.json.Field, want: str) -> bool
+  pub fn std.json.Field.key_str(f: std.json.Field) -> str fails { std.json.Bad }
+  pub struct std.json.KeyNeedle
+  pub fn std.json.KeyNeedle.eq_raw(n: std.json.KeyNeedle, raw: [u8]) -> bool
+  pub fn std.json.KeyNeedle.new(want: str) -> std.json.KeyNeedle
+  pub enum std.json.Kind
+  pub struct std.json.Pull
+  pub fn std.json.Pull.at_end(p: std.json.Pull) -> bool
+  pub fn std.json.Pull.decode<T: std.Json>(mut p: std.json.Pull) -> T fails { std.json.Bad }
+  pub fn std.json.Pull.enter_array(mut p: std.json.Pull) fails { std.json.Bad }
+  pub fn std.json.Pull.enter_object(mut p: std.json.Pull) fails { std.json.Bad }
+  pub fn std.json.Pull.new(src: [u8]) -> std.json.Pull
+  pub fn std.json.Pull.next_doc(mut p: std.json.Pull) -> Option<std.json.Kind> fails { std.json.Bad }
+  pub fn std.json.Pull.next_elem_kind(mut p: std.json.Pull) -> Option<std.json.Kind> fails { std.json.Bad }
+  pub fn std.json.Pull.next_field_key(mut p: std.json.Pull) -> Option<[u8]> fails { std.json.Bad }
+  pub fn std.json.Pull.next_field_key_bytes( mut p: std.json.Pull, mut scratch: std.bytes.Bytes, ) -> Option<[u8]> from { p, scratch } fails { std.json.Bad }
+  pub fn std.json.Pull.offset(p: std.json.Pull) -> u64
+  pub fn std.json.Pull.peek_kind(p: std.json.Pull) -> std.json.Kind fails { std.json.Bad }
+  pub fn std.json.Pull.read_bool(mut p: std.json.Pull) -> bool fails { std.json.Bad }
+  pub fn std.json.Pull.read_f64(mut p: std.json.Pull) -> f64 fails { std.json.Bad }
+  pub fn std.json.Pull.read_i64(mut p: std.json.Pull) -> i64 fails { std.json.Bad }
+  pub fn std.json.Pull.read_null(mut p: std.json.Pull) fails { std.json.Bad }
+  pub fn std.json.Pull.read_raw(mut p: std.json.Pull) -> [u8] fails { std.json.Bad }
+  pub fn std.json.Pull.read_str(mut p: std.json.Pull) -> str fails { std.json.Bad }
+  pub fn std.json.Pull.read_str_bytes( mut p: std.json.Pull, mut scratch: std.bytes.Bytes, ) -> [u8] from { p, scratch } fails { std.json.Bad }
+  pub fn std.json.Pull.read_str_raw(mut p: std.json.Pull) -> [u8] fails { std.json.Bad }
+  pub fn std.json.Pull.read_u64(mut p: std.json.Pull) -> u64 fails { std.json.Bad }
+  pub fn std.json.Pull.skip_value(mut p: std.json.Pull) fails { std.json.Bad }
+  pub fn std.json.Pull.with_surrogates(src: [u8], surrogates: std.json.Surrogates) -> std.json.Pull
+  impl std.Show for std.json.Kind
+  pub fn std.json.key_eq(raw: [u8], want: str) -> bool
+  pub fn std.json.key_str(raw: [u8]) -> str fails { std.json.Bad }
+std/json/doc.blood:
+  pub struct Doc
+  pub fn Doc.decode<T: std.Json>(doc: Doc) -> T fails { std.json.Bad }
+  pub fn Doc.is_empty(doc: Doc) -> bool
+  pub fn Doc.new() -> Doc
+  pub fn Doc.parse(text: str) -> Doc fails { std.json.Bad }
+  pub fn Doc.parse_bytes(bytes: [u8]) -> Doc fails { std.json.Bad }
+  pub fn Doc.parse_bytes_into(mut doc: Doc, bytes: [u8]) fails { std.json.Bad }
+  pub fn Doc.parse_bytes_into_with(mut doc: Doc, bytes: [u8], options: ParseOptions) fails { std.json.Bad }
+  pub fn Doc.parse_bytes_with(bytes: [u8], options: ParseOptions) -> Doc fails { std.json.Bad }
+  pub fn Doc.parse_into(mut doc: Doc, text: str) fails { std.json.Bad }
+  pub fn Doc.parse_into_with(mut doc: Doc, text: str, options: ParseOptions) fails { std.json.Bad }
+  pub fn Doc.parse_with(text: str, options: ParseOptions) -> Doc fails { std.json.Bad }
+  pub fn Doc.raw(doc: Doc) -> [u8] from { doc }
+  pub fn Doc.reset(mut doc: Doc)
+  pub fn Doc.root(doc: Doc) -> DocNode from { doc }
+  pub fn Doc.to_value(doc: Doc) -> std.json.Value
+  pub struct DocElems
+  pub fn DocElems.next(mut it: DocElems, n: DocNode) -> Option<DocNode> from { n }
+  pub struct DocField
+  pub fn DocField.key(f: DocField) -> [u8] from { f }
+  pub fn DocField.key_eq(f: DocField, want: str) -> bool
+  pub fn DocField.key_str(f: DocField) -> str
+  pub struct DocFields
+  pub fn DocFields.next(mut it: DocFields, n: DocNode) -> Option<DocField> from { n }
+  pub struct DocNode
+  pub fn DocNode.as_bool(n: DocNode) -> Option<bool>
+  pub fn DocNode.as_f64(n: DocNode) -> Option<f64>
+  pub fn DocNode.as_i64(n: DocNode) -> Option<i64>
+  pub fn DocNode.as_str(n: DocNode) -> Option<str>
+  pub fn DocNode.as_str_bytes(n: DocNode) -> Option<[u8]> from { n }
+  pub fn DocNode.as_u64(n: DocNode) -> Option<u64>
+  pub fn DocNode.at(n: DocNode, index: u64) -> Option<DocNode> from { n }
+  pub fn DocNode.elems(n: DocNode) -> DocElems
+  pub fn DocNode.fields(n: DocNode) -> DocFields
+  pub fn DocNode.get(n: DocNode, key: str) -> Option<DocNode> from { n }
+  pub fn DocNode.is_array(n: DocNode) -> bool
+  pub fn DocNode.is_bool(n: DocNode) -> bool
+  pub fn DocNode.is_null(n: DocNode) -> bool
+  pub fn DocNode.is_number(n: DocNode) -> bool
+  pub fn DocNode.is_object(n: DocNode) -> bool
+  pub fn DocNode.is_str(n: DocNode) -> bool
+  pub fn DocNode.kind(n: DocNode) -> std.json.Kind
+  pub fn DocNode.len(n: DocNode) -> u64
+  pub fn DocNode.raw_bytes(n: DocNode) -> [u8] from { n }
+  pub fn DocNode.to_value(n: DocNode) -> std.json.Value
+  impl std.Eq for std.json.TapeNode
+  impl std.Eq for std.json.Utf8Check
+  pub struct ParseOptions
+std/json/dom.blood:
+  impl std.Eq for std.json.Number
+  impl std.Eq for std.json.Value
+  pub const std.json.MAX_DEPTH: u64
+  pub const std.json.MAX_VALUE_DEPTH: u64
+  pub struct std.json.Number
+  pub struct std.json.ObjectBuilder
+  pub fn std.json.ObjectBuilder.finish(move o: std.json.ObjectBuilder) -> std.json.Value
+  pub fn std.json.ObjectBuilder.push(mut o: std.json.ObjectBuilder, key: str, value: std.json.Value)
+  impl std.Show for std.json.Number
+  pub enum std.json.Value
+  pub fn std.json.Value.at(v: std.json.Value, i: u64) -> std.json.Value fails { NotFound }
+  pub fn std.json.Value.get(v: std.json.Value, key: str) -> std.json.Value fails { NotFound }
+  pub fn std.json.decode_value_bytes(bytes: [u8], max_depth: u64) -> std.json.Value fails { std.json.Bad }
+  pub fn std.json.object() -> std.json.ObjectBuilder
+std/json/emit.blood:
+  pub const std.json.DEFAULT_MAX_PRETTY_OUTPUT: u64
+  impl std.Eq for std.json.PutStrOptions
+  pub const std.json.MAX_PRETTY_INDENT: u64
+  pub struct std.json.PrettyOptions
+  pub struct std.json.PutStrOptions
+  impl std.Show for std.json.PutStrOptions
+  pub fn std.json.bytes_encoded_len(bytes: [u8]) -> u64
+  pub fn std.json.encode_pretty<T: std.Json>(x: T) -> str
+  pub fn std.json.encode_pretty_into<T: std.Json>(x: T, options: std.json.PrettyOptions, mut out: std.bytes.Bytes)
+  pub fn std.json.encode_pretty_with<T: std.Json>(x: T, options: std.json.PrettyOptions) -> str
+  pub fn std.json.find_escape(bytes: [u8], from: u64) -> u64
+  pub fn std.json.format_pretty(raw: str) -> str fails { std.json.Bad }
+  pub fn std.json.format_pretty_into(raw: [u8], options: std.json.PrettyOptions, mut out: std.bytes.Bytes) fails { std.json.Bad }
+  pub fn std.json.format_pretty_with(raw: str, options: std.json.PrettyOptions) -> str fails { std.json.Bad }
+  pub fn std.json.push_escape_byte(mut out: std.bytes.Bytes, c: u8)
+  pub fn std.json.push_escape_byte_with(mut out: std.bytes.Bytes, c: u8, escape_del: bool)
+  pub fn std.json.push_str(mut out: std.bytes.Bytes, s: str)
+  pub fn std.json.push_str_bytes(mut out: std.bytes.Bytes, bytes: [u8])
+  pub fn std.json.push_str_bytes_with(mut out: std.bytes.Bytes, bytes: [u8], options: std.json.PutStrOptions)
+  pub fn std.json.push_str_with(mut out: std.bytes.Bytes, s: str, options: std.json.PutStrOptions)
+  pub fn std.json.put(mut out: [u8], mut at: u64, s: str)
+  pub fn std.json.put_f32(mut out: [u8], mut at: u64, x: f32)
+  pub fn std.json.put_f64(mut out: [u8], mut at: u64, x: f64)
+  pub fn std.json.put_raw(mut out: [u8], mut at: u64, s: str) fails { std.json.Bad }
+  pub fn std.json.put_raw_or_null(mut out: [u8], mut at: u64, s: str)
+  pub fn std.json.put_str(mut out: [u8], mut at: u64, s: str)
+  pub fn std.json.put_str_bytes(mut out: [u8], mut at: u64, bytes: [u8])
+  pub fn std.json.str_encoded_len(s: str) -> u64
+  pub fn std.json.try_push_str_bytes_spare(mut w: std.bytes.SpareWriter, bytes: [u8]) -> bool
+std/json/encode.blood:
+  pub fn Doc.encode(doc: Doc) -> str
+  pub fn Doc.encode_into(doc: Doc, mut out: std.bytes.Bytes)
+  pub fn DocNode.encode(n: DocNode) -> str
+  pub fn DocNode.encode_into(n: DocNode, mut out: std.bytes.Bytes)
+std/json/framer.blood:
+  impl Eq for std.json.FeedResult
+  impl Eq for std.json.FramerError
+  impl Eq for std.json.FramerOptions
+  impl Eq for std.json.ValueSpan
+  pub enum FeedResult
+  pub struct Framer
+  pub fn Framer.buffered_len(f: Framer) -> u64
+  pub fn Framer.depth(f: Framer) -> u64
+  pub fn Framer.feed(mut f: Framer, chunk: [u8]) -> FeedResult
+  pub fn Framer.feed_eof(mut f: Framer, chunk: [u8], eof: bool) -> FeedResult
+  pub fn Framer.finish(mut f: Framer) -> FeedResult
+  pub fn Framer.is_idle(f: Framer) -> bool
+  pub fn Framer.new() -> Framer
+  pub fn Framer.reset(mut f: Framer)
+  pub fn Framer.stream_offset(f: Framer) -> u64
+  pub fn Framer.value(f: Framer, chunk: [u8], span: ValueSpan) -> [u8]
+  pub fn Framer.with_options(options: FramerOptions) -> Framer
+  pub enum FramerError
+  pub struct FramerOptions
+  impl Show for std.json.FeedResult
+  impl Show for std.json.FramerError
+  impl Show for std.json.FramerOptions
+  impl Show for std.json.ValueSpan
+  pub enum ValueSpan
+std/json/parse.blood:
+  pub struct std.json.DecodedEscape
+  impl std.Eq for std.json.DecodedEscape
+  impl std.Eq for std.json.StringSpan
+  impl std.Eq for std.json.Surrogates
+  impl std.Show for std.json.DecodedEscape
+  impl std.Show for std.json.StringSpan
+  impl std.Show for std.json.Surrogates
+  pub struct std.json.StringSpan
+  pub enum std.json.Surrogates
+  pub fn std.json.check_depth_at(bytes: [u8], start: u64, base_depth: u64) fails { std.json.Bad }
+  pub fn std.json.decode_escape_at( bytes: [u8], at: u64, surrogates: std.json.Surrogates, ) -> Option<std.json.DecodedEscape>
+  pub fn std.json.decode_hex4(bytes: [u8], at: u64) -> Option<u32>
+  pub fn std.json.is_simple_escape(c: u8) -> bool
+  pub fn std.json.is_ws(c: u8) -> bool
+  pub fn std.json.lex(bytes: [u8], mut at: u64) -> std.json.Token
+  pub fn std.json.raw_value_at(bytes: [u8], mut at: u64, depth: u64) -> str fails { std.json.Bad }
+  pub fn std.json.scan_string_span( bytes: [u8], at: u64, surrogates: std.json.Surrogates, ) -> Option<std.json.StringSpan>
+  pub fn std.json.skip_value(bytes: [u8], mut at: u64) fails { std.json.Bad }
+  pub fn std.json.skip_value_at(bytes: [u8], mut at: u64, base_depth: u64) fails { std.json.Bad }
+  pub fn std.json.skip_ws(bytes: [u8], at: u64) -> u64
+  pub fn std.json.stop_at(bytes: [u8], from: u64) -> u64
+std/json/patch.blood:
+  pub fn Cursor.patch_field<T: std.Json>(c: Cursor, key: str) -> std.FieldPatch<T> fails { Bad }
+  impl<T: std.Json> std.Json for std.FieldPatch<T>
+std/json/value.blood:
+  pub fn Value.as_bool(v: Value) -> Option<bool>
+  pub fn Value.as_f64(v: Value) -> Option<f64>
+  pub fn Value.as_i64(v: Value) -> Option<i64>
+  pub fn Value.as_str(v: Value) -> Option<str>
+  pub fn Value.as_str_view(v: Value) -> Option<view str>
+  pub fn Value.as_u64(v: Value) -> Option<u64>
+  pub fn Value.at_view(v: Value, i: u64) -> Option<view Value>
+  pub fn Value.encode(v: Value) -> str
+  pub fn Value.from_f64(n: f64) -> Value
+  pub fn Value.from_i64(n: i64) -> Value
+  pub fn Value.from_u64(n: u64) -> Value
+  pub fn Value.get_first_view(v: Value, key: str) -> Option<view Value>
+  pub fn Value.get_view(v: Value, key: str) -> Option<view Value>
+  pub fn Value.is_array(v: Value) -> bool
+  pub fn Value.is_bool(v: Value) -> bool
+  pub fn Value.is_null(v: Value) -> bool
+  pub fn Value.is_number(v: Value) -> bool
+  pub fn Value.is_object(v: Value) -> bool
+  pub fn Value.is_str(v: Value) -> bool
+  pub fn Value.kind(v: Value) -> Kind
+  pub fn Value.len(v: Value) -> u64
+  pub fn Value.parse(text: str) -> Value fails { Bad }
+  pub fn Value.parse_bytes(bytes: [u8]) -> Value fails { Bad }
+std/json/writer.blood:
+  pub struct Writer
+  pub fn Writer.array(mut w: Writer, body: (mut Writer) -> () fails E) fails E
+  pub fn Writer.begin_array(mut w: Writer)
+  pub fn Writer.begin_object(mut w: Writer)
+  pub fn Writer.bool(mut w: Writer, v: bool)
+  pub fn Writer.clear(mut w: Writer) requires w.scope_depth == 0
+  pub fn Writer.depth(w: Writer) -> u64
+  pub fn Writer.end_array(mut w: Writer) requires w.depth > w.scope_depth
+  pub fn Writer.end_object(mut w: Writer) requires w.depth > w.scope_depth
+  pub fn Writer.f32(mut w: Writer, v: f32)
+  pub fn Writer.f64(mut w: Writer, v: f64)
+  pub fn Writer.field<T: std.Json>(mut w: Writer, name: str, v: T)
+  pub fn Writer.field_array(mut w: Writer, name: str, body: (mut Writer) -> () fails E) fails E
+  pub fn Writer.field_bool(mut w: Writer, name: str, v: bool)
+  pub fn Writer.field_f32(mut w: Writer, name: str, v: f32)
+  pub fn Writer.field_f64(mut w: Writer, name: str, v: f64)
+  pub fn Writer.field_i64(mut w: Writer, name: str, v: i64)
+  pub fn Writer.field_null(mut w: Writer, name: str)
+  pub fn Writer.field_object(mut w: Writer, name: str, body: (mut Writer) -> () fails E) fails E
+  pub fn Writer.field_opt<T: std.Json>(mut w: Writer, name: str, v: Option<T>) requires w.depth > 0 && w.in_object() && !w.after_key
+  pub fn Writer.field_patch<T: std.Json>(mut w: Writer, name: str, v: std.FieldPatch<T>) requires w.depth > 0 && w.in_object() && !w.after_key
+  pub fn Writer.field_raw(mut w: Writer, name: str, json: str) fails { Bad }
+  pub fn Writer.field_str(mut w: Writer, name: str, v: str)
+  pub fn Writer.field_u64(mut w: Writer, name: str, v: u64)
+  pub fn Writer.finish(move w: Writer) -> str requires w.depth == 0
+  pub fn Writer.finish_bytes(move w: Writer) -> std.bytes.Bytes requires w.depth == 0
+  pub fn Writer.from_bytes(move out: std.bytes.Bytes) -> Writer
+  pub fn Writer.i64(mut w: Writer, v: i64)
+  pub fn Writer.is_empty(w: Writer) -> bool
+  pub fn Writer.key(mut w: Writer, name: str)
+  pub fn Writer.len(w: Writer) -> u64
+  pub fn Writer.new() -> Writer
+  pub fn Writer.newline(mut w: Writer) requires w.depth == 0
+  pub fn Writer.null(mut w: Writer)
+  pub fn Writer.object(mut w: Writer, body: (mut Writer) -> () fails E) fails E
+  pub fn Writer.raw(mut w: Writer, json: str) fails { Bad }
+  pub fn Writer.reserve(mut w: Writer, spare: u64)
+  pub fn Writer.str(mut w: Writer, v: str)
+  pub fn Writer.str_with(mut w: Writer, v: str, options: PutStrOptions)
+  pub fn Writer.u64(mut w: Writer, v: u64)
+  pub fn Writer.value<T: std.Json>(mut w: Writer, v: T)
+  pub fn Writer.view_of(w: Writer) -> [u8]
+  pub fn Writer.with_capacity(cap: u64) -> Writer
+std/map/secure.blood:
+  pub fn std.json.decode_secure_map<T: std.Json>(text: str) -> std.SecureMap<str, T> needs { std.sys.Random } fails { std.json.Bad, std.sys.IoError }
+  pub fn std.json.decode_secure_map_bytes<T: std.Json>(bytes: [u8]) -> std.SecureMap<str, T> needs { std.sys.Random } fails { std.json.Bad, std.sys.IoError }
+  pub fn std.json.decode_secure_map_bytes_with_key<T: std.Json>(bytes: [u8], key: std.crypto.SipKey) -> std.SecureMap<str, T> fails { std.json.Bad }
+  pub fn std.json.encode_secure_map<T: std.Json>(m: std.SecureMap<str, T>) -> str

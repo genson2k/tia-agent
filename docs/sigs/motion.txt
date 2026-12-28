@@ -1,0 +1,82 @@
+.blood/pkgs/476683addcae8391cecd627aca49806035c7c1797df3788368155657e2fed84f/ease.blood:
+  pub const BACK_OVERSHOOT: f32
+  pub const EASE_SLOPE_MAX: f32
+  pub enum Ease
+  pub fn Ease.crisp() -> Ease
+  pub fn Ease.exit() -> Ease
+  pub fn Ease.glide() -> Ease
+  pub fn Ease.snap() -> Ease
+  pub fn Ease.whip() -> Ease
+  impl Eq for motion.Ease
+  impl Show for motion.Ease
+  pub fn curve_window(t_ns: u64, start_ns: u64, dur_ns: u64, e: Ease) -> f32
+  pub fn ease_at(e: Ease, u: f32) -> f32
+  pub fn ease_eval(e: Ease, u: f32) -> (f32, f32)
+  pub fn snap_window(t_ns: u64, start_ns: u64, dur_ns: u64) -> f32
+  pub fn whip_window(t_ns: u64, start_ns: u64, dur_ns: u64) -> f32
+.blood/pkgs/476683addcae8391cecd627aca49806035c7c1797df3788368155657e2fed84f/flow.blood:
+  impl Eq for motion.FlowError
+  pub enum FlowError
+  pub struct Knot
+  pub fn Knot.start(site: Knot) -> Mark
+  pub struct Mark
+  pub fn Mark.fork(m: Mark, radius: f32) -> Mark
+  pub fn Mark.through(m: Mark, guides: [Knot]) -> Reach fails { FlowError }
+  pub struct Pulse
+  pub fn Pulse.at(p: Pulse, seconds: f64) -> f32
+  pub fn Pulse.between(from: Mark, depart_s: f64, to: Mark, arrive_s: f64) -> Pulse fails { FlowError }
+  pub fn Pulse.cross(mark: Mark, at_s: f64, speed: f32) -> Pulse fails { FlowError }
+  pub fn Pulse.speed(p: Pulse) -> f32
+  pub fn Pulse.when(p: Pulse, mark: Mark) -> f64
+  pub struct Reach
+  pub fn Reach.at(r: Reach, distance: f32) -> Mark
+  pub fn Reach.count(r: Reach) -> u64
+  pub fn Reach.first(r: Reach) -> Mark
+  pub fn Reach.fraction(r: Reach, t: f32) -> Mark
+  pub fn Reach.last(r: Reach) -> Mark
+  pub fn Reach.mark(r: Reach, i: u64) -> Mark
+  impl Show for motion.FlowError
+.blood/pkgs/476683addcae8391cecd627aca49806035c7c1797df3788368155657e2fed84f/motion.blood:
+  impl Eq for motion.Spring
+  impl Eq for motion.Token
+  impl Eq for motion.Value
+  impl Hash for motion.Spring
+  impl Show for motion.Spring
+  impl Show for motion.Token
+  impl Show for motion.Value
+  pub struct Spring
+  pub const TAU: f32
+  pub struct Token
+  pub struct Value
+  pub fn advance(mut m: Value, s: Spring, dt: f32, eps: f32) -> bool
+  pub fn flat(s: Spring) -> Spring
+  pub fn moving(m: Value) -> bool
+  pub fn omega(s: Spring) -> f32
+  pub fn rest(x: f32) -> Value
+  pub fn retarget(mut m: Value, to: f32)
+  pub fn zeta(s: Spring) -> f32
+.blood/pkgs/476683addcae8391cecd627aca49806035c7c1797df3788368155657e2fed84f/motion_tokens.blood:
+  pub const CAMERA: Token
+  pub const DRIFT: Token
+  pub const GLIDE: Token
+  pub const INSTANT: Token
+  pub const LEAD: Token
+  pub const MORPH: Token
+  pub const POP: Token
+  pub const REFLOW: Token
+  pub const SETTLE: Token
+  pub const SNAP: Token
+  pub const SWIFT: Token
+  pub const TRAIL: Token
+.blood/pkgs/476683addcae8391cecd627aca49806035c7c1797df3788368155657e2fed84f/spring.blood:
+  pub enum Form
+  pub const MAX_SETTLE: f32
+  pub struct Pose
+  pub struct Segment
+  pub fn pose(seg: Segment, t: f32) -> Pose
+  pub fn retarget_at(s: Spring, seg: Segment, t: f32, target: f32) -> Segment
+  pub fn sample(s: Spring, x0: f32, v0: f32, target: f32, t: f32) -> Pose
+  pub fn segment(s: Spring, x0: f32, v0: f32, target: f32) -> Segment
+  pub fn settle_after(seg: Segment, eps: f32) -> f32
+  pub fn settle_within(seg: Segment, ep: f32, ev: f32) -> f32
+  pub fn settling(s: Spring, eps: f32) -> f32

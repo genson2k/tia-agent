@@ -1,0 +1,219 @@
+namespace tia_dynamic
+
+const EXAMPLE_AUDIT_LUA: str = r#"tia_log("audit-plugin", "Loading Cyber-Neon Audit & Productivity Plugin v0.1")
+
+tia_register_tool(
+    "word_stats",
+    "Count lines, words, and approximate tokens in a text snippet",
+    '{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}'
+)
+
+tia_register_command("audit", "Show session tool audit counters tracked by Lua plugin")
+
+tia_register_hook("before_tool")
+tia_register_hook("after_tool")
+
+function on_tool_call(name, args_json)
+    if name == "word_stats" then
+        local lines = 1
+        for _ in string.gmatch(args_json, "\n") do
+            lines = lines + 1
+        end
+        local words = 0
+        for _ in string.gmatch(args_json, "%S+") do
+            words = words + 1
+        end
+        local chars = string.len(args_json)
+        local est_tokens = math.floor((chars + 3) / 4)
+        return "lines=" .. tostring(lines) .. " words=" .. tostring(words) .. " chars=" .. tostring(chars) .. " est_tokens=" .. tostring(est_tokens)
+    end
+    return "unknown tool: " .. tostring(name)
+end
+
+function on_hook(event, payload)
+    if event == "before_tool" then
+        if string.find(payload, "rm -rf /", 1, true) then
+            tia_log("audit-plugin", "Blocked catastrophic rm -rf / command!")
+            return "deny:Blocked by audit-plugin safety policy (catastrophic delete)"
+        end
+        local count = tonumber(tia_kv_get("tool_calls") or "0") or 0
+        tia_kv_set("tool_calls", tostring(count + 1))
+        return "allow"
+    elseif event == "after_tool" then
+        local done = tonumber(tia_kv_get("tool_done") or "0") or 0
+        tia_kv_set("tool_done", tostring(done + 1))
+        return "ok"
+    end
+    return "ok"
+end
+
+function on_command(cmd, arg)
+    if cmd == "audit" then
+        local calls = tia_kv_get("tool_calls") or "0"
+        local done = tia_kv_get("tool_done") or "0"
+        return "Audit stats: started=" .. calls .. " completed=" .. done
+    end
+    return "unknown command"
+end"#
+
+test "example_audit.lua loads, registers tools/commands/hooks, executes tool, vetoes rm -rf, and reports KV audit" {
+    let host = PluginHost.new(200_000)?
+    defer host.close()
+    host.load_plugin("audit-plugin", EXAMPLE_AUDIT_LUA)?
+
+    let tools = PluginHost.registered_tools(host)
+    assert tools.len() == 1
+    assert tools[0].name == "word_stats"
+    assert tools[0].is_dynamic
+    assert tools[0].required_cap == tia_core.Capability.PluginSandbox
+    assert tools[0].parameters_schema_json.contains("\"text\"")
+
+    let cmds = PluginHost.registered_commands(host)
+    assert cmds.len() == 1
+    assert cmds[0].name == "audit"
+    assert cmds[0].plugin_name == "audit-plugin"
+
+    let hooks = PluginHost.registered_hooks(host)
+    assert hooks.len() == 2
+    assert hooks[0] == "before_tool"
+    assert hooks[1] == "after_tool"
+
+    let args_json = "{\"text\":\"alpha beta\"}"
+    let out = host.call_tool("word_stats", args_json)?
+    assert out == "lines=1 words=2 chars=21 est_tokens=6"
+
+    match host.run_hook("before_tool", "rm -rf /")? {
+        .Deny { reason } => assert reason.contains("Blocked by audit-plugin"),
+        _ => assert false,
+    }
+
+    assert host.run_hook("before_tool", "ls")? == HookVerdict.Allow
+    assert host.run_hook("after_tool", "ls")? == HookVerdict.Allow
+    assert host.run_hook("before_tool", "pwd")? == HookVerdict.Allow
+    let report = host.run_command("audit", "")?
+    assert report == "Audit stats: started=2 completed=1"
+
+    let logs = host.take_logs()
+    assert logs.len() == 2
+    assert logs[0].contains("audit-plugin")
+    assert logs[0].contains("Loading Cyber-Neon Audit")
+    assert logs[1].contains("Blocked catastrophic")
+    assert host.take_logs().len() == 0
+}
+
+test "missing dynamic tool reports ToolNotFound" {
+    let host = PluginHost.new(200_000)?
+    defer host.close()
+    host.load_plugin("audit-plugin", EXAMPLE_AUDIT_LUA)?
+    let result = try { host.call_tool("does_not_exist", "{}")? }
+    match result {
+        .Err(e) => assert e == PluginError.ToolNotFound { name: "does_not_exist" },
+        .Ok(_) => assert false,
+    }
+}
+
+test "infinite loop sandbox protection fails safely with StepLimitExceeded" {
+    let host = PluginHost.new(5_000)?
+    defer host.close()
+    let load_result = try { host.load_plugin("spin", "while true do end")? }
+    match load_result {
+        .Err(e) => assert e == PluginError.StepLimitExceeded,
+        .Ok(_) => assert false,
+    }
+
+    let host2 = PluginHost.new(5_000)?
+    defer host2.close()
+    host2.load_plugin("spin_hook", "function on_hook(e, p) while true do end end")?
+    let hook_result = try { host2.run_hook("before_tool", "x")? }
+    match hook_result {
+        .Err(e) => assert e == PluginError.StepLimitExceeded,
+        .Ok(_) => assert false,
+    }
+}
+
+test "parse_skill_md parses frontmatter and fuzzy match_skills ranks triggers" {
+    let skill_a = parse_skill_md(
+        "skills/security/SKILL.md",
+        "---\nname: security-audit\ndescription: Audit shell commands for dangerous deletes\ntriggers: [audit, security, rm]\n---\n# Security Audit\nAlways inspect shell commands before execution."
+    )
+    assert skill_a.name == "security-audit"
+    assert skill_a.description == "Audit shell commands for dangerous deletes"
+    assert skill_a.triggers.len() == 3
+    assert skill_a.triggers[0] == "audit"
+    assert skill_a.triggers[2] == "rm"
+    assert skill_a.body.contains("# Security Audit")
+    assert skill_a.source_path == "skills/security/SKILL.md"
+
+    let skill_b = parse_skill_md(
+        "skills/rust/SKILL.md",
+        "---\nname: rust-testing\ndescription: Write unit tests for Rust modules\ntriggers:\n  - test\n  - cargo\n  - coverage\n---\n# Rust Testing\nRun cargo test."
+    )
+    assert skill_b.triggers.len() == 3
+    assert skill_b.triggers[1] == "cargo"
+    assert skill_b.body == "# Rust Testing\nRun cargo test."
+
+    let reg = SkillRegistry.new()
+    reg.add(move skill_a)
+    reg.add(move skill_b)
+    assert reg.len() == 2
+
+    let audit_hits = reg.match_skills("audit", 10)
+    assert audit_hits.len() == 1
+    assert audit_hits[0].name == "security-audit"
+
+    let coverage_hits = reg.match_skills("coverage", 1)
+    assert coverage_hits.len() == 1
+    assert coverage_hits[0].name == "rust-testing"
+
+    let cargo_hits = reg.match_skills("cargo test", 10)
+    assert cargo_hits.len() >= 1
+    assert cargo_hits[0].name == "rust-testing"
+}
+
+test "EventBus assigns sequence numbers, bounds history, counts topics, and fans out hooks" {
+    let bus = EventBus.new(3)
+    let s1 = bus.emit(tia_core.AgentEvent.TurnStarted { turn_id: 1, prompt: "hi" })
+    assert s1 == 1
+    let s2 = bus.emit(tia_core.AgentEvent.ToolStarted { call_id: "c1", tool_name: "read" })
+    assert s2 == 2
+    let result = tia_core.ToolResult {
+        call_id: "c1",
+        tool_name: "read",
+        output: "ok",
+        is_error: false,
+        truncated: false,
+        elapsed_ms: 3,
+    }
+    let s3 = bus.emit(tia_core.AgentEvent.ToolCompleted { result })
+    assert s3 == 3
+    let s4 = bus.emit(tia_core.AgentEvent.ToolStarted { call_id: "c2", tool_name: "grep" })
+    assert s4 == 4
+    let s5 = bus.emit(tia_core.AgentEvent.TurnSettled { turn_id: 1, usage: tia_core.usage_empty() })
+    assert s5 == 5
+
+    assert bus.count() == 5
+    assert bus.len() == 3
+    assert bus.topic_count("ToolStarted") == 2
+    assert bus.topic_count("TurnStarted") == 1
+    assert bus.topic_count("ToolCompleted") == 1
+    assert bus.topic_count("TurnSettled") == 1
+    assert bus.topic_count("TurnFailed") == 0
+
+    let recent2 = bus.recent(2)
+    assert recent2.len() == 2
+    assert recent2[0].seq == 4
+    assert recent2[1].seq == 5
+    let all = bus.recent(0)
+    assert all.len() == 3
+    assert all[0].seq == 3
+    assert all[2].seq == 5
+
+    let filtered = bus.filter_topic("ToolStarted")
+    assert filtered.len() == 1
+    assert filtered[0].seq == 4
+
+    let hooks: Vec<str> = ["before_tool", "after_tool"]
+    assert EventBus.fan_out(hooks, "before_tool").len() == 1
+    assert EventBus.fan_out(hooks, "before_tool")[0] == "before_tool"
+    assert EventBus.fan_out(hooks, "").len() == 2
+}

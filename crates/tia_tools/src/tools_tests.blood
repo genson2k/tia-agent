@@ -1,0 +1,247 @@
+namespace tia_tools
+
+// ============================================================================
+// Deterministic in-memory tests for tia_tools (MemFs — zero real FS pollution)
+// ============================================================================
+
+test "patch tier1 exact unique match and unified diff" {
+    let hunks: Vec<tia_core.PatchHunk> = Vec.new<tia_core.PatchHunk>()
+    hunks.push(tia_core.PatchHunk { old_text: "foo", new_text: "bar", replace_all: false })
+    let out: PatchOutcome = apply_multi_hunk("a\nfoo\nb\n", "test.txt", hunks, 850u64, 100u64)?
+    assert out.new_content == "a\nbar\nb\n"
+    assert out.tiers_used.len() == 1u64
+    assert out.tiers_used[0u64] == MatchTier.Exact
+    assert out.unified_diff.contains("--- a/test.txt")
+    assert out.unified_diff.contains("+++ b/test.txt")
+    assert out.unified_diff.contains("@@")
+    assert out.unified_diff.contains("-foo")
+    assert out.unified_diff.contains("+bar")
+    assert out.lines_added >= 1u64
+    assert out.lines_removed >= 1u64
+}
+
+test "patch tier1 ambiguity rejection and replace_all" {
+    let hunks: Vec<tia_core.PatchHunk> = Vec.new<tia_core.PatchHunk>()
+    hunks.push(tia_core.PatchHunk { old_text: "foo", new_text: "bar", replace_all: false })
+    try {
+        let _ = apply_multi_hunk("foo\nfoo\n", "amb.txt", hunks, 850u64, 100u64)?
+        assert false
+    } catch {
+        PatchError.Ambiguous { hunk_index, match_count } => {
+            assert hunk_index == 0u64
+            assert match_count == 2u64
+        },
+        _ => assert false,
+    }
+    let all_hunks: Vec<tia_core.PatchHunk> = Vec.new<tia_core.PatchHunk>()
+    all_hunks.push(tia_core.PatchHunk { old_text: "foo", new_text: "bar", replace_all: true })
+    let out: PatchOutcome = apply_multi_hunk("foo\nfoo\n", "all.txt", all_hunks, 850u64, 100u64)?
+    assert out.new_content == "bar\nbar\n"
+}
+
+test "patch tier2 whitespace and CRLF normalization preserves file endings and indent" {
+    let original: str = "line1\r\n    foo   \r\nline3\r\n"
+    let hunks: Vec<tia_core.PatchHunk> = Vec.new<tia_core.PatchHunk>()
+    hunks.push(tia_core.PatchHunk { old_text: "  foo  \n", new_text: "  bar\n", replace_all: false })
+    let out: PatchOutcome = apply_multi_hunk(original, "crlf.txt", hunks, 850u64, 100u64)?
+    assert out.tiers_used[0u64] == MatchTier.WhitespaceNormalized
+    assert out.new_content == "line1\r\n    bar\r\nline3\r\n"
+}
+
+test "patch tier3 fuzzy anchor success" {
+    let original: str = "alpha\nbeta gamma delta\nomega\n"
+    let hunks: Vec<tia_core.PatchHunk> = Vec.new<tia_core.PatchHunk>()
+    hunks.push(tia_core.PatchHunk { old_text: "beta gama delta", new_text: "beta gamma delta!", replace_all: false })
+    let out: PatchOutcome = apply_multi_hunk(original, "fuzzy.txt", hunks, 850u64, 100u64)?
+    assert out.tiers_used[0u64] == MatchTier.FuzzyAnchor
+    assert out.new_content.contains("beta gamma delta!")
+    assert !out.new_content.contains("gama")
+}
+
+test "patch tier3 low margin rejection" {
+    let original: str = "beta gamma delta\nbeta gamma delta\n"
+    let hunks: Vec<tia_core.PatchHunk> = Vec.new<tia_core.PatchHunk>()
+    hunks.push(tia_core.PatchHunk { old_text: "beta gama delta", new_text: "x", replace_all: false })
+    try {
+        let _ = apply_multi_hunk(original, "dup.txt", hunks, 850u64, 100u64)?
+        assert false
+    } catch {
+        PatchError.NotFound { hunk_index, best_score_milli } => {
+            assert hunk_index == 0u64
+            assert best_score_milli >= 850u64
+        },
+        _ => assert false,
+    }
+}
+
+test "patch multi-hunk overlap and failing hunk atomic validation" {
+    let overlap_hunks: Vec<tia_core.PatchHunk> = Vec.new<tia_core.PatchHunk>()
+    overlap_hunks.push(tia_core.PatchHunk { old_text: "abc", new_text: "X", replace_all: false })
+    overlap_hunks.push(tia_core.PatchHunk { old_text: "cde", new_text: "Y", replace_all: false })
+    try {
+        let _ = apply_multi_hunk("abcdef", "ov.txt", overlap_hunks, 850u64, 100u64)?
+        assert false
+    } catch {
+        PatchError.OverlappingHunks { a, b } => {
+            assert a == 0u64
+            assert b == 1u64
+        },
+        _ => assert false,
+    }
+    let bad_hunks: Vec<tia_core.PatchHunk> = Vec.new<tia_core.PatchHunk>()
+    bad_hunks.push(tia_core.PatchHunk { old_text: "foo", new_text: "baz", replace_all: false })
+    bad_hunks.push(tia_core.PatchHunk { old_text: "not-present-anywhere", new_text: "x", replace_all: false })
+    try {
+        let _ = apply_multi_hunk("foo\nbar\n", "bad.txt", bad_hunks, 850u64, 100u64)?
+        assert false
+    } catch {
+        PatchError.NotFound { hunk_index, .. } => assert hunk_index == 1u64,
+        _ => assert false,
+    }
+}
+
+test "patch empty target rejection" {
+    let hunks: Vec<tia_core.PatchHunk> = Vec.new<tia_core.PatchHunk>()
+    hunks.push(tia_core.PatchHunk { old_text: "", new_text: "x", replace_all: false })
+    try {
+        let _ = apply_multi_hunk("abc", "e.txt", hunks, 850u64, 100u64)?
+        assert false
+    } catch {
+        PatchError.EmptyTarget => assert true,
+        _ => assert false,
+    }
+}
+
+test "fs write read windowed and binary guard" {
+    provide { std.sys.MemFs } {
+        let summary: str = write_file_checked("/a.txt", "one\ntwo\nthree\n")?
+        assert summary.contains("bytes")
+        assert summary.contains("lines")
+        let full: str = read_file_windowed("/a.txt", 1u64, 10u64)?
+        assert full == "1: one\n2: two\n3: three"
+        let win: str = read_file_windowed("/a.txt", 2u64, 1u64)?
+        assert win.starts_with("2: two")
+        assert win.contains("3 total lines")
+        let b: std.bytes.Bytes = std.bytes.Bytes.new()
+        b.push_byte(97u8)
+        b.push_byte(0u8)
+        b.push_byte(98u8)
+        std.sys.Fs.write("/bin.dat", std.bytes.Bytes.into_vec(move b))?
+        try {
+            let _ = read_file_windowed("/bin.dat", 1u64, 10u64)?
+            assert false
+        } catch {
+            ToolError.InvalidArgs { .. } => assert true,
+            _ => assert false,
+        }
+    }
+}
+
+test "fs edit_file_patched applies and rolls back atomically" {
+    provide { std.sys.MemFs } {
+        let _ = write_file_checked("/e.txt", "alpha\nbeta\ngamma\n")?
+        let hunks: Vec<tia_core.PatchHunk> = Vec.new<tia_core.PatchHunk>()
+        hunks.push(tia_core.PatchHunk { old_text: "beta", new_text: "BETA", replace_all: false })
+        let out: PatchOutcome = edit_file_patched("/e.txt", hunks)?
+        assert out.new_content == "alpha\nBETA\ngamma\n"
+        assert std.sys.Fs.read_text("/e.txt")? == "alpha\nBETA\ngamma\n"
+        let bad_hunks: Vec<tia_core.PatchHunk> = Vec.new<tia_core.PatchHunk>()
+        bad_hunks.push(tia_core.PatchHunk { old_text: "alpha", new_text: "A", replace_all: false })
+        bad_hunks.push(tia_core.PatchHunk { old_text: "zzz-missing", new_text: "Z", replace_all: false })
+        try {
+            let _ = edit_file_patched("/e.txt", bad_hunks)?
+            assert false
+        } catch {
+            ToolError.Patch { .. } => assert true,
+            _ => assert false,
+        }
+        assert std.sys.Fs.read_text("/e.txt")? == "alpha\nBETA\ngamma\n"
+    }
+}
+
+test "fs grep_files and find_files under MemFs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/proj/sub")?
+        std.sys.Fs.make_dir_all("/proj/.git")?
+        let _ = write_file_checked("/proj/a.txt", "hello world\nfoo bar\n")?
+        let _ = write_file_checked("/proj/sub/b.txt", "hello again\n")?
+        let _ = write_file_checked("/proj/.git/config", "hello hidden\n")?
+        let hits: str = grep_files("/proj", "hello", 10u64)?
+        assert hits.contains("/proj/a.txt:1:hello world")
+        assert hits.contains("/proj/sub/b.txt:1:hello again")
+        assert !hits.contains(".git")
+        let limited: str = grep_files("/proj", "hello", 1u64)?
+        assert limited.contains("hello")
+        let found: Vec<str> = find_files("/proj", "b.txt", 10u64)?
+        assert found.len() >= 1u64
+        assert found[0u64].ends_with("b.txt")
+        let none: Vec<str> = find_files("/proj", "zzz-nothing", 10u64)?
+        assert none.len() == 0u64
+    }
+}
+
+test "registry capability enforcement and infer_access" {
+    assert infer_access("read", r#"{"path":"a/b.txt"}"#) == tia_core.ResourceAccess.ReadPath { path: "a/b.txt" }
+    assert infer_access("grep", r#"{"root":"src"}"#) == tia_core.ResourceAccess.ReadPath { path: "src" }
+    assert infer_access("find", r#"{"root":"src"}"#) == tia_core.ResourceAccess.ReadPath { path: "src" }
+    assert infer_access("write", r#"{"path":"w.txt"}"#) == tia_core.ResourceAccess.WritePath { path: "w.txt" }
+    assert infer_access("edit", r#"{"path":"w.txt"}"#) == tia_core.ResourceAccess.WritePath { path: "w.txt" }
+    assert infer_access("bash", r#"{"command":"ls"}"#) == tia_core.ResourceAccess.Barrier
+    assert infer_access("dynamic_tool", "{}") == tia_core.ResourceAccess.Pure
+
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let _ = write_file_checked("/w.txt", "old\n")?
+        let ro: ToolRegistry = ToolRegistry.read_only()
+        let wargs: str = r#"{"path":"/w.txt","content":"new\n"}"#
+        let wcall: tia_core.ToolCall = tia_core.ToolCall {
+            id: "c1",
+            name: "write",
+            arguments_json: wargs,
+            access: infer_access("write", wargs),
+        }
+        let denied: tia_core.ToolResult = execute_builtin(ro, wcall)
+        assert denied.is_error
+        assert denied.output.contains("denied")
+        assert std.sys.Fs.read_text("/w.txt")? == "old\n"
+
+        let rargs: str = r#"{"path":"/w.txt"}"#
+        let rcall: tia_core.ToolCall = tia_core.ToolCall {
+            id: "c2",
+            name: "read",
+            arguments_json: rargs,
+            access: infer_access("read", rargs),
+        }
+        let ok_read: tia_core.ToolResult = execute_builtin(ro, rcall)
+        assert !ok_read.is_error
+        assert ok_read.output.contains("1: old")
+
+        let full: ToolRegistry = ToolRegistry.new()
+        let wargs2: str = r#"{"path":"/w.txt","content":"new\n"}"#
+        let wcall2: tia_core.ToolCall = tia_core.ToolCall {
+            id: "c3",
+            name: "write",
+            arguments_json: wargs2,
+            access: infer_access("write", wargs2),
+        }
+        let wrote: tia_core.ToolResult = execute_builtin(full, wcall2)
+        assert !wrote.is_error
+        assert std.sys.Fs.read_text("/w.txt")? == "new\n"
+    }
+}
+
+test "shell truncate_ring preserves head and tail" {
+    let text: str = ""
+    for i in 0u64..100u64 {
+        if i > 0u64 {
+            text.push("\n")
+        }
+        text.push("line-")
+        std.text.push_u64(mut text, i)
+    }
+    let (out, truncated) = truncate_ring(text, 200u64, 3u64, 3u64)
+    assert truncated
+    assert out.starts_with("line-0\nline-1\nline-2")
+    assert out.contains("line-99")
+    assert out.contains("omitted")
+    assert out.len() <= 200u64
+}

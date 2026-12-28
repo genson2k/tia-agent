@@ -1,0 +1,55 @@
+std/hash.blood:
+  pub const std.hash.BLAKE3_CHUNK_LEN: u64
+  pub struct std.hash.Blake3
+  pub fn std.hash.Blake3.derive_key(context: str) -> std.hash.Blake3
+  pub fn std.hash.Blake3.derive_key_from_cv(cv: [u32; 8]) -> std.hash.Blake3
+  pub fn std.hash.Blake3.finish(h: std.hash.Blake3) -> [u8; 32]
+  pub fn std.hash.Blake3.finish_into(h: std.hash.Blake3, mut out: [u8])
+  pub fn std.hash.Blake3.keyed(key: [u8; 32]) -> std.hash.Blake3
+  pub fn std.hash.Blake3.new() -> std.hash.Blake3
+  pub fn std.hash.Blake3.push_subtree_cv(mut h: std.hash.Blake3, cv: [u32; 8], shift: u64) requires h.blocks == 0 && h.block_len == 0 && shift < 54 && (h.chunks & ((1u64 << shift) - 1u64)) == 0 && h.chunks < (1u64 << 54) - (1u64 << shift)
+  pub fn std.hash.Blake3.reset(mut h: std.hash.Blake3)
+  pub fn std.hash.Blake3.update(mut h: std.hash.Blake3, bytes: [u8])
+  pub fn std.hash.Blake3.volatile_zero(mut h: std.hash.Blake3)
+  pub struct std.hash.Xxh64
+  pub fn std.hash.Xxh64.finish(h: std.hash.Xxh64) -> u64
+  pub fn std.hash.Xxh64.new(seed: u64) -> std.hash.Xxh64
+  pub fn std.hash.Xxh64.update(mut h: std.hash.Xxh64, data: [u8])
+  pub fn std.hash.blake3(bytes: [u8]) -> [u8; 32]
+  pub fn std.hash.blake3_chunk_cv(bytes: [u8], counter: u64) -> [u32; 8] requires bytes.len <= BLAKE3_CHUNK_LEN
+  pub fn std.hash.blake3_derive_key(context: str, material: [u8]) -> [u8; 32]
+  pub fn std.hash.blake3_keyed(key: [u8; 32], bytes: [u8]) -> [u8; 32]
+  pub fn std.hash.blake3_parent_cv(left: [u32; 8], right: [u32; 8]) -> [u32; 8]
+  pub fn std.hash.blake3_parent_root(left: [u32; 8], right: [u32; 8]) -> [u8; 32]
+  pub fn std.hash.blake3_subtree_cv(bytes: [u8], counter: u64) -> [u32; 8] requires bytes.len >= BLAKE3_CHUNK_LEN && (bytes.len & (BLAKE3_CHUNK_LEN - 1u64)) == 0u64 && ((bytes.len >> 10u64) & ((bytes.len >> 10u64) - 1u64)) == 0u64 && (counter & ((bytes.len >> 10u64) - 1u64)) == 0u64
+  fn std.hash.blake3_tag(key: [u32; 8], a: u64, b: u64, c: u64, e: u64) -> (u64, u64)
+  pub fn std.hash.crc32c(d: [u8]) -> u32
+  pub fn std.hash.crc32c_from(crc: u32, d: [u8]) -> u32
+  fn std.hash.derive_key_cv(context: [u8]) -> [u32; 8]
+  pub fn derive_key_cv_short(context: [u8]) -> [u32; 8] requires context.len <= BLOCK_LEN
+  pub fn std.hash.xxh64(data: [u8], seed: u64) -> u64
+std/hash_fast.blood:
+  pub const std.hash.FNV32_BASIS: u32
+  pub const std.hash.FNV32_PRIME: u32
+  pub struct std.hash.Fnv64
+  pub fn std.hash.Fnv64.finish(h: std.hash.Fnv64) -> u64
+  pub fn std.hash.Fnv64.new() -> std.hash.Fnv64
+  pub fn std.hash.Fnv64.update(mut h: std.hash.Fnv64, bytes: [u8])
+  pub trait std.hash.Hasher
+  pub struct std.hash.WyHash
+  pub fn std.hash.WyHash.finish(h: std.hash.WyHash) -> u64
+  pub fn std.hash.WyHash.new(seed: u64) -> std.hash.WyHash
+  pub fn std.hash.WyHash.update(mut h: std.hash.WyHash, bytes: [u8])
+  pub fn std.hash.crc32(d: [u8]) -> u32
+  pub fn std.hash.crc32_from(crc: u32, d: [u8]) -> u32
+  fn std.hash.crc32_tables_from(crc: u32, d: [u8]) -> u32
+  pub fn std.hash.fnv1a(d: [u8]) -> u64
+  pub fn std.hash.fnv1a32(d: [u8]) -> u32
+  pub fn std.hash.fnv1a32_from(start: u32, d: [u8]) -> u32
+  pub fn std.hash.fnv1a_from(start: u64, d: [u8]) -> u64
+  pub fn std.hash.mix64(x: u64) -> u64
+  pub fn std.hash.wyhash(bytes: [u8], seed: u64) -> u64
+  pub fn std.hash.wymix(a: u64, b: u64) -> u64
+std/num.blood:
+  pub const std.hash.FNV_BASIS: u64
+  pub const std.hash.FNV_PRIME: u64

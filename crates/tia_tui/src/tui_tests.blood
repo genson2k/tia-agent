@@ -1,0 +1,102 @@
+namespace tia_tui
+
+// ============================================================================
+// Headless TestApp Suite (zero real TTY required)
+// ============================================================================
+
+test "demo renders Neon header, model name, diff lines, and key hints at 100x30" {
+    let state: TuiState = TuiState.demo()
+    let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 30u16)
+    app.draw { mut v => draw(state, mut v) }
+    let txt: str = app.text()
+    assert txt.contains("TIA")
+    assert txt.contains("tia-sonnet-4.5")
+    assert txt.contains("feat/neon-tui")
+    assert txt.contains("142.0 tok/s")
+    assert txt.contains("@@ -12,4 +12,6 @@")
+    assert txt.contains("+ if overlaps(span, prev)")
+    assert txt.contains("Ctrl+K Palette")
+    assert txt.contains("q Quit")
+}
+
+test "drawer spring opens and renders branch list after 20 ticks" {
+    let state: TuiState = TuiState.demo()
+    let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 30u16)
+    app.draw { mut v => draw(state, mut v) }
+    assert !app.contains("BRANCHES")
+
+    let _ = update(mut state, TuiMsg.ToggleDrawer)
+    for i in 0..20 {
+        let _ = update(mut state, TuiMsg.Tick { dt_ms: 16u64 })
+    }
+    assert tia_motion.drawer_cols(state.motion) >= 4
+    app.draw { mut v => draw(state, mut v) }
+    assert app.contains("BRANCHES")
+    assert app.contains("feat/neon-tui")
+    assert app.contains("plugins: 2")
+}
+
+test "command palette overlay pops open and renders fuzzy-matched commands" {
+    let state: TuiState = TuiState.demo()
+    let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 30u16)
+    app.draw { mut v => draw(state, mut v) }
+    assert !app.contains("Command Palette")
+
+    let _ = update(mut state, TuiMsg.TogglePalette)
+    for i in 0..20 {
+        let _ = update(mut state, TuiMsg.Tick { dt_ms: 16u64 })
+    }
+    state.palette_query = "branch"
+    let _ = update(mut state, TuiMsg.NextPaletteItem)
+    let _ = update(mut state, TuiMsg.PrevPaletteItem)
+    assert tia_motion.palette_height(state.motion, 14u64) > 0
+    app.draw { mut v => draw(state, mut v) }
+    assert app.contains("Command Palette")
+    assert app.contains("Switch Branch")
+    assert app.contains("Move the session head to another branch")
+}
+
+test "StreamPacer drains progressively through Tick into rendered frames" {
+    let state: TuiState = TuiState.demo()
+    let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 30u16)
+    app.draw { mut v => draw(state, mut v) }
+    assert !app.contains("Streaming patch verification")
+
+    for i in 0..5 {
+        let _ = update(mut state, TuiMsg.Tick { dt_ms: 16u64 })
+    }
+    let n1: u64 = state.stream_rendered.len()
+    assert n1 > 0
+    app.draw { mut v => draw(state, mut v) }
+    assert app.contains(state.stream_rendered)
+
+    for i in 0..30 {
+        let _ = update(mut state, TuiMsg.Tick { dt_ms: 16u64 })
+    }
+    let n2: u64 = state.stream_rendered.len()
+    assert n2 > n1
+    app.draw { mut v => draw(state, mut v) }
+    assert app.contains("Streaming patch verification complete")
+}
+
+test "on_key routes q, b, p, d and Space chords" {
+    let state: TuiState = TuiState.demo()
+    let qev: terminal.Event = terminal.Event.Key { code: 'q', mods: 0u8, kind: terminal.KEY_PRESS }
+    assert on_key(mut state, qev) == tui.Action.Quit
+
+    let bev: terminal.Event = terminal.Event.Key { code: 'b', mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = on_key(mut state, bev)
+    assert state.drawer_open
+
+    let pev: terminal.Event = terminal.Event.Key { code: 'p', mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = on_key(mut state, pev)
+    assert state.palette_open
+
+    let dev: terminal.Event = terminal.Event.Key { code: 'd', mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = on_key(mut state, dev)
+    assert state.demo_step == 1u64
+
+    let sev: terminal.Event = terminal.Event.Key { code: ' ', mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = on_key(mut state, sev)
+    assert tia_motion.drawer_cols(state.motion) >= 0
+}

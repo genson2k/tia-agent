@@ -1,0 +1,556 @@
+namespace tia_tools
+
+// ============================================================================
+// 3-Tier Fuzzy/Anchored Atomic Multi-Hunk Patch Engine
+// ============================================================================
+
+@derive(Copy, Eq, Show)
+pub enum MatchTier {
+    Exact,
+    WhitespaceNormalized,
+    FuzzyAnchor,
+}
+
+@derive(Eq, Show)
+pub enum PatchError {
+    NotFound { hunk_index: u64, best_score_milli: u64 },
+    Ambiguous { hunk_index: u64, match_count: u64 },
+    OverlappingHunks { a: u64, b: u64 },
+    EmptyTarget,
+}
+
+@derive(Eq, Show)
+pub struct PatchOutcome {
+    pub new_content: str,
+    pub unified_diff: str,
+    pub tiers_used: Vec<MatchTier>,
+    pub lines_added: u64,
+    pub lines_removed: u64,
+}
+
+@derive(Eq, Show)
+priv struct ResolvedEdit {
+    hunk_index: u64,
+    start: u64,
+    end: u64,
+    replacement: str,
+}
+
+@derive(Copy, Eq, Show)
+priv struct LineInfo {
+    start: u64,
+    end: u64,
+    content_end: u64,
+}
+
+priv fn find_all_starts(hay: str, needle: str) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new<u64>()
+    if needle.is_empty() {
+        return out
+    }
+    let from: u64 = 0
+    let n: u64 = hay.len()
+    let m: u64 = needle.len()
+    while from + m <= n {
+        let idx: u64 = hay.find_from(needle, from) ?? std.u64.MAX
+        if idx == std.u64.MAX {
+            break
+        }
+        out.push(idx)
+        from = idx + 1u64
+    }
+    out
+}
+
+priv fn split_line_infos(text: str) -> Vec<LineInfo> {
+    let out: Vec<LineInfo> = Vec.new<LineInfo>()
+    let n: u64 = text.len()
+    let i: u64 = 0
+    while i < n {
+        let start: u64 = i
+        while i < n && text.byte(i) != 10u8 {
+            i += 1u64
+        }
+        let content_end: u64 = i
+        if i < n && text.byte(i) == 10u8 {
+            i += 1u64
+        }
+        out.push(LineInfo { start: start, end: i, content_end: content_end })
+    }
+    out
+}
+
+priv fn split_lf_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    if text.is_empty() {
+        return out
+    }
+    let parts: Vec<str> = text.split("\n")
+    if text.ends_with("\n") && parts.len() > 0u64 {
+        let _ = parts.pop() ?? ""
+    }
+    for p in parts {
+        out.push(p.clone())
+    }
+    out
+}
+
+priv fn leading_ws(s: str) -> str {
+    let i: u64 = 0
+    let n: u64 = s.len()
+    while i < n {
+        let b: u8 = s.byte(i)
+        if b == 32u8 || b == 9u8 {
+            i += 1u64
+        } else {
+            break
+        }
+    }
+    if i == 0u64 {
+        return ""
+    }
+    s[0u64..i].clone()
+}
+
+priv fn common_indent(lines: Vec<str>) -> str {
+    let first: str = ""
+    let found: bool = false
+    for ln in lines {
+        if !ln.trim().is_empty() {
+            let ws: str = leading_ws(ln)
+            if !found {
+                first = ws
+                found = true
+            } else {
+                let limit: u64 = if first.len() < ws.len() { first.len() } else { ws.len() }
+                let k: u64 = 0
+                while k < limit && first.byte(k) == ws.byte(k) {
+                    k += 1u64
+                }
+                first = first[0u64..k].clone()
+            }
+        }
+    }
+    first
+}
+
+priv fn line_content_at(text: str, pos: u64) -> str {
+    let n: u64 = text.len()
+    let i: u64 = pos
+    while i < n && text.byte(i) != 10u8 && text.byte(i) != 13u8 {
+        i += 1u64
+    }
+    text[pos..i].clone()
+}
+
+priv fn adapt_replacement(
+    new_text: str,
+    old_text: str,
+    matched_first_line: str,
+    target_eol: str,
+    old_ends_newline: bool,
+) -> str {
+    if new_text.is_empty() {
+        if old_ends_newline {
+            return target_eol.clone()
+        }
+        return ""
+    }
+    let nt: str = new_text.replace("\r\n", "\n")
+    let new_trailing: bool = nt.ends_with("\n")
+    let old_norm: str = old_text.replace("\r\n", "\n")
+    let old_lines: Vec<str> = split_lf_lines(old_norm)
+    let new_lines: Vec<str> = split_lf_lines(nt)
+    let old_common: str = common_indent(old_lines)
+    let new_common: str = common_indent(new_lines)
+    let file_common: str = leading_ws(matched_first_line)
+    let already_aligned: bool = new_common == file_common
+    let out: str = ""
+    let count: u64 = 0
+    for ln in new_lines {
+        if count > 0u64 {
+            out.push(target_eol)
+        }
+        count += 1u64
+        if ln.trim().is_empty() {
+            // keep empty lines empty
+        } else if already_aligned {
+            out.push(ln.clone())
+        } else {
+            let rest: str = ln.clone()
+            if !old_common.is_empty() && ln.starts_with(old_common) {
+                rest = ln[old_common.len()..ln.len()].clone()
+            } else if !new_common.is_empty() && ln.starts_with(new_common) {
+                rest = ln[new_common.len()..ln.len()].clone()
+            }
+            out.push(file_common)
+            out.push(rest)
+        }
+    }
+    if new_trailing || old_ends_newline {
+        out.push(target_eol)
+    }
+    out
+}
+
+// ----------------------------------------------------------------------------
+// Tier 2: CRLF / line-whitespace normalized matching
+// ----------------------------------------------------------------------------
+
+priv fn tier2_spans(original: str, old_text: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = Vec.new<(u64, u64)>()
+    let orig_infos: Vec<LineInfo> = split_line_infos(original)
+    if orig_infos.len() == 0u64 || old_text.is_empty() {
+        return out
+    }
+    let orig_norm: Vec<str> = Vec.new<str>()
+    for info in orig_infos {
+        let raw: str = original[info.start..info.content_end].clone()
+        orig_norm.push(raw.trim())
+    }
+    let old_norm_text: str = old_text.replace("\r\n", "\n")
+    let old_lines_raw: Vec<str> = split_lf_lines(old_norm_text)
+    if old_lines_raw.len() == 0u64 {
+        return out
+    }
+    let old_norm: Vec<str> = Vec.new<str>()
+    for ln in old_lines_raw {
+        old_norm.push(ln.trim())
+    }
+    let k: u64 = old_norm.len()
+    let n: u64 = orig_norm.len()
+    if k > n {
+        return out
+    }
+    let old_ends_nl: bool = old_text.ends_with("\n")
+    let i: u64 = 0
+    while i + k <= n {
+        let ok: bool = true
+        let j: u64 = 0
+        while j < k {
+            if orig_norm[i + j] != old_norm[j] {
+                ok = false
+                break
+            }
+            j += 1u64
+        }
+        if ok {
+            let last: u64 = i + k - 1u64
+            let start_b: u64 = orig_infos[i].start
+            let end_b: u64 = if old_ends_nl { orig_infos[last].end } else { orig_infos[last].content_end }
+            out.push((start_b, end_b))
+            i += 1u64
+        } else {
+            i += 1u64
+        }
+    }
+    out
+}
+
+// ----------------------------------------------------------------------------
+// Tier 3: Character bigram Dice similarity sliding window
+// ----------------------------------------------------------------------------
+
+priv fn normalize_fuzzy_text(s: str) -> str {
+    let out: str = ""
+    let n: u64 = s.len()
+    let i: u64 = 0
+    let need_space: bool = false
+    while i < n {
+        let b: u8 = s.byte(i)
+        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 {
+            if !out.is_empty() {
+                need_space = true
+            }
+            i += 1u64
+        } else {
+            if need_space {
+                out.push(" ")
+                need_space = false
+            }
+            let start: u64 = i
+            while i < n {
+                let c: u8 = s.byte(i)
+                if c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 {
+                    break
+                }
+                i += 1u64
+            }
+            out.push(s[start..i].clone())
+        }
+    }
+    out
+}
+
+priv fn bigram_counts(s: str) -> Map<u64, u64> {
+    let m: Map<u64, u64> = Map.new<u64, u64>()
+    let n: u64 = s.len()
+    if n < 2u64 {
+        return m
+    }
+    for i in 0u64..n - 1u64 {
+        let a: u64 = s.byte(i).to_u64()
+        let b: u64 = s.byte(i + 1u64).to_u64()
+        let key: u64 = (a << 8u64) | b
+        let prev: u64 = m.lookup(key) ?? 0u64
+        m.insert(key, prev + 1u64)
+    }
+    m
+}
+
+priv fn dice_milli(a: str, b: str) -> u64 {
+    let na: str = normalize_fuzzy_text(a)
+    let nb: str = normalize_fuzzy_text(b)
+    if na.is_empty() && nb.is_empty() {
+        return 1000u64
+    }
+    let total_a: u64 = if na.len() >= 2u64 { na.len() - 1u64 } else { 0u64 }
+    let total_b: u64 = if nb.len() >= 2u64 { nb.len() - 1u64 } else { 0u64 }
+    let total: u64 = total_a + total_b
+    if total == 0u64 {
+        if na == nb {
+            return 1000u64
+        }
+        return 0u64
+    }
+    let ca: Map<u64, u64> = bigram_counts(na)
+    let cb: Map<u64, u64> = bigram_counts(nb)
+    let inter: u64 = 0u64
+    for k in ca.keys_view() {
+        let va: u64 = ca.lookup(k) ?? 0u64
+        let vb: u64 = cb.lookup(k) ?? 0u64
+        if va < vb {
+            inter += va
+        } else {
+            inter += vb
+        }
+    }
+    (2u64 * inter * 1000u64) / total
+}
+
+priv fn fuzzy_best_with_margin(original: str, old_text: str) -> (bool, u64, u64, u64, u64) {
+    let orig_infos: Vec<LineInfo> = split_line_infos(original)
+    let nlines: u64 = orig_infos.len()
+    if nlines == 0u64 || old_text.is_empty() {
+        return (false, 0u64, 0u64, 0u64, 0u64)
+    }
+    let old_norm_text: str = old_text.replace("\r\n", "\n")
+    let old_lines: Vec<str> = split_lf_lines(old_norm_text)
+    let base: u64 = if old_lines.len() == 0u64 { 1u64 } else { old_lines.len() }
+    let old_ends_nl: bool = old_text.ends_with("\n")
+    let best_score: u64 = 0u64
+    let second_score: u64 = 0u64
+    let best_start: u64 = 0u64
+    let best_end: u64 = 0u64
+    let found: bool = false
+    let lens: Vec<u64> = Vec.new<u64>()
+    if base > 1u64 {
+        lens.push(base - 1u64)
+    }
+    lens.push(base)
+    lens.push(base + 1u64)
+    for L in lens {
+        if L == 0u64 || L > nlines {
+            continue
+        }
+        let start_line: u64 = 0u64
+        while start_line + L <= nlines {
+            let last_line: u64 = start_line + L - 1u64
+            let w_start: u64 = orig_infos[start_line].start
+            let w_end_text: u64 = orig_infos[last_line].content_end
+            let window_text: str = original[w_start..w_end_text].clone()
+            let score: u64 = dice_milli(old_text, window_text)
+            let w_end: u64 = if old_ends_nl { orig_infos[last_line].end } else { w_end_text }
+            if !found || score > best_score {
+                if found && best_score > second_score {
+                    second_score = best_score
+                }
+                best_score = score
+                best_start = w_start
+                best_end = w_end
+                found = true
+            } else if score > second_score {
+                second_score = score
+            }
+            start_line += 1u64
+        }
+    }
+    if !found {
+        return (false, 0u64, 0u64, 0u64, 0u64)
+    }
+    return (true, best_start, best_end, best_score, second_score)
+}
+
+// ----------------------------------------------------------------------------
+// Hunk resolution
+// ----------------------------------------------------------------------------
+
+priv fn resolve_hunk(
+    original: str,
+    hunk: tia_core.PatchHunk,
+    hunk_index: u64,
+    min_fuzzy_milli: u64,
+    min_margin_milli: u64,
+) -> (Vec<ResolvedEdit>, MatchTier) fails { PatchError } {
+    if hunk.old_text.is_empty() {
+        fail .EmptyTarget
+    }
+    let target_eol: str = if original.contains("\r\n") { "\r\n" } else { "\n" }
+    let old_ends_nl: bool = hunk.old_text.ends_with("\n")
+
+    // Tier 1: exact substring match
+    let starts: Vec<u64> = find_all_starts(original, hunk.old_text)
+    if starts.len() > 0u64 {
+        if starts.len() > 1u64 && !hunk.replace_all {
+            fail .Ambiguous { hunk_index: hunk_index, match_count: starts.len() }
+        }
+        let edits: Vec<ResolvedEdit> = Vec.new<ResolvedEdit>()
+        if hunk.replace_all {
+            for s in starts {
+                edits.push(ResolvedEdit {
+                    hunk_index: hunk_index,
+                    start: s,
+                    end: s + hunk.old_text.len(),
+                    replacement: hunk.new_text.clone(),
+                })
+            }
+        } else {
+            let s: u64 = starts[0u64]
+            edits.push(ResolvedEdit {
+                hunk_index: hunk_index,
+                start: s,
+                end: s + hunk.old_text.len(),
+                replacement: hunk.new_text.clone(),
+            })
+        }
+        return (edits, .Exact)
+    }
+
+    // Tier 2: whitespace / CRLF normalized line match
+    let spans: Vec<(u64, u64)> = tier2_spans(original, hunk.old_text)
+    if spans.len() > 0u64 {
+        if spans.len() > 1u64 && !hunk.replace_all {
+            fail .Ambiguous { hunk_index: hunk_index, match_count: spans.len() }
+        }
+        let edits: Vec<ResolvedEdit> = Vec.new<ResolvedEdit>()
+        if hunk.replace_all {
+            for sp in spans {
+                let st: u64 = sp.0
+                let en: u64 = sp.1
+                let first_line: str = line_content_at(original, st)
+                let repl: str = adapt_replacement(hunk.new_text, hunk.old_text, first_line, target_eol, old_ends_nl)
+                edits.push(ResolvedEdit { hunk_index: hunk_index, start: st, end: en, replacement: repl })
+            }
+        } else {
+            let st: u64 = spans[0u64].0
+            let en: u64 = spans[0u64].1
+            let first_line: str = line_content_at(original, st)
+            let repl: str = adapt_replacement(hunk.new_text, hunk.old_text, first_line, target_eol, old_ends_nl)
+            edits.push(ResolvedEdit { hunk_index: hunk_index, start: st, end: en, replacement: repl })
+        }
+        return (edits, .WhitespaceNormalized)
+    }
+
+    // Tier 3: fuzzy anchor sliding window
+    let (found, st, en, best, second) = fuzzy_best_with_margin(original, hunk.old_text)
+    if !found {
+        fail .NotFound { hunk_index: hunk_index, best_score_milli: 0u64 }
+    }
+    if best < min_fuzzy_milli {
+        fail .NotFound { hunk_index: hunk_index, best_score_milli: best }
+    }
+    let margin: u64 = if best >= second { best - second } else { 0u64 }
+    if margin < min_margin_milli {
+        fail .NotFound { hunk_index: hunk_index, best_score_milli: best }
+    }
+    let first_line: str = line_content_at(original, st)
+    let repl: str = adapt_replacement(hunk.new_text, hunk.old_text, first_line, target_eol, old_ends_nl)
+    let edits: Vec<ResolvedEdit> = Vec.new<ResolvedEdit>()
+    edits.push(ResolvedEdit { hunk_index: hunk_index, start: st, end: en, replacement: repl })
+    return (edits, .FuzzyAnchor)
+}
+
+pub fn apply_multi_hunk(
+    original: str,
+    path_label: str,
+    hunks: [tia_core.PatchHunk],
+    min_fuzzy_milli: u64,
+    min_margin_milli: u64,
+) -> PatchOutcome fails { PatchError } {
+    let all_edits: Vec<ResolvedEdit> = Vec.new<ResolvedEdit>()
+    let tiers_used: Vec<MatchTier> = Vec.new<MatchTier>()
+    let hunk_index: u64 = 0u64
+    for h in hunks {
+        let (edits, tier) = resolve_hunk(original, h, hunk_index, min_fuzzy_milli, min_margin_milli)?
+        for e in move edits {
+            all_edits.push(e)
+        }
+        tiers_used.push(tier)
+        hunk_index += 1u64
+    }
+
+    let n: u64 = all_edits.len()
+    let order: Vec<u64> = Vec.new<u64>()
+    let used: Vec<bool> = Vec.filled<bool>(n, false)
+    while order.len() < n {
+        let best_i: u64 = std.u64.MAX
+        let best_start: u64 = std.u64.MAX
+        for i in 0u64..n {
+            if !used[i] {
+                let st: u64 = all_edits[i].start
+                if best_i == std.u64.MAX || st < best_start || (st == best_start && i < best_i) {
+                    best_i = i
+                    best_start = st
+                }
+            }
+        }
+        if best_i == std.u64.MAX {
+            break
+        }
+        used[best_i] = true
+        order.push(best_i)
+    }
+
+    // Overlap validation before mutating anything.
+    let prev_end: u64 = 0u64
+    let prev_hunk: u64 = 0u64
+    let has_prev: bool = false
+    for idx in order {
+        let st: u64 = all_edits[idx].start
+        let en: u64 = all_edits[idx].end
+        let hi: u64 = all_edits[idx].hunk_index
+        if has_prev && st < prev_end {
+            fail .OverlappingHunks { a: prev_hunk, b: hi }
+        }
+        prev_end = en
+        prev_hunk = hi
+        has_prev = true
+    }
+
+    let new_content: str = ""
+    let cursor: u64 = 0u64
+    for idx in order {
+        let st: u64 = all_edits[idx].start
+        let en: u64 = all_edits[idx].end
+        if st > cursor {
+            new_content.push(original[cursor..st].clone())
+        }
+        new_content.push(all_edits[idx].replacement.clone())
+        cursor = en
+    }
+    if cursor < original.len() {
+        new_content.push(original[cursor..original.len()].clone())
+    }
+
+    let diff_bytes: std.bytes.Bytes = diff.format_unified(original, new_content, "a/$path_label", "b/$path_label", 3u64)
+    let unified: str = diff_bytes.to_str() ?? ""
+    let edits_for_stats: Vec<diff.Edit> = diff.diff_lines(original, new_content)
+    let st: diff.Stats = diff.stats(edits_for_stats)
+    return PatchOutcome {
+        new_content: new_content,
+        unified_diff: unified,
+        tiers_used: tiers_used,
+        lines_added: st.added,
+        lines_removed: st.deleted,
+    }
+}

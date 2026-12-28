@@ -1,0 +1,353 @@
+namespace tia_llm
+
+// ============================================================================
+// tia_llm unit tests: codecs, SSE, delta assembler, Mock & retry
+// ============================================================================
+
+priv fn sample_cfg(protocol: WireProtocol) -> ProviderConfig {
+    ProviderConfig {
+        protocol: protocol,
+        base_url: "https://example.test/v1",
+        api_key: "sk-test",
+        model: "test-model",
+        max_tokens: 256,
+        temperature_milli: 700,
+    }
+}
+
+priv fn sample_request() -> LlmRequest {
+    let user_text = "Hello \"world\"\nline2"
+    let user_msg = tia_core.message_text(tia_core.Role.User, user_text, false)
+    let call = tia_core.ToolCall {
+        id: "call_1",
+        name: "read_file",
+        arguments_json: "{\"path\":\"a.blood\"}",
+        access: tia_core.ResourceAccess.Pure,
+    }
+    let assistant_parts: Vec<tia_core.ContentPart> = [
+        .Text { text: "Let me check." },
+        .ToolUse { call: call },
+    ]
+    let assistant_msg = tia_core.Message {
+        role: tia_core.Role.Assistant,
+        parts: move assistant_parts,
+        pinned: false,
+        estimated_tokens: 10,
+    }
+    let result = tia_core.ToolResult {
+        call_id: "call_1",
+        tool_name: "read_file",
+        output: "file contents",
+        is_error: false,
+        truncated: false,
+        elapsed_ms: 1,
+    }
+    let tool_parts: Vec<tia_core.ContentPart> = [.ToolOutput { result: result }]
+    let tool_msg = tia_core.Message {
+        role: tia_core.Role.Tool,
+        parts: move tool_parts,
+        pinned: false,
+        estimated_tokens: 5,
+    }
+    let messages: Vec<tia_core.Message> = [user_msg, assistant_msg, tool_msg]
+    let tool = tia_core.ToolSpec {
+        name: "read_file",
+        description: "Read a file \"safely\"",
+        parameters_schema_json: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}",
+        required_cap: tia_core.Capability.FsRead,
+        is_dynamic: false,
+    }
+    let tools: Vec<tia_core.ToolSpec> = [tool]
+    LlmRequest {
+        system_prompt: "You are TIA.",
+        messages: move messages,
+        tools: move tools,
+        stream: false,
+    }
+}
+
+test "encode openai request is valid escaped json" {
+    let cfg = sample_cfg(WireProtocol.OpenAiChat)
+    let req = sample_request()
+    let json = encode_openai_request(cfg, req)
+    let bytes = std.bytes.of_str(json)
+    let c = std.json.Cursor.new(bytes.view_of())
+    assert c.field("model")?.as_str()? == "test-model"
+    assert c.field("max_tokens")?.as_u64()? == 256
+    let temp = c.field("temperature")?.as_f64()?
+    assert temp > 0.69 && temp < 0.71
+    assert c.field("stream")?.as_bool()? == false
+    let msgs = c.field("messages")?
+    assert msgs.index(0)?.field("role")?.as_str()? == "system"
+    assert msgs.index(0)?.field("content")?.as_str()? == "You are TIA."
+    assert msgs.index(1)?.field("role")?.as_str()? == "user"
+    let decoded_user = msgs.index(1)?.field("content")?.as_str()?
+    assert decoded_user.contains("\"world\"")
+    assert decoded_user.contains("\n")
+    assert msgs.index(2)?.field("role")?.as_str()? == "assistant"
+    let tc = msgs.index(2)?.field("tool_calls")?.index(0)?
+    assert tc.field("id")?.as_str()? == "call_1"
+    assert tc.field("function")?.field("name")?.as_str()? == "read_file"
+    let args = tc.field("function")?.field("arguments")?.as_str()?
+    assert args == "{\"path\":\"a.blood\"}"
+    assert msgs.index(3)?.field("role")?.as_str()? == "tool"
+    assert msgs.index(3)?.field("tool_call_id")?.as_str()? == "call_1"
+    assert msgs.index(3)?.field("content")?.as_str()? == "file contents"
+    let tool = c.field("tools")?.index(0)?
+    assert tool.field("type")?.as_str()? == "function"
+    assert tool.field("function")?.field("name")?.as_str()? == "read_file"
+    let desc = tool.field("function")?.field("description")?.as_str()?
+    assert desc == "Read a file \"safely\""
+    assert tool.field("function")?.field("parameters")?.field("type")?.as_str()? == "object"
+}
+
+test "encode anthropic request is valid json" {
+    let cfg = sample_cfg(WireProtocol.AnthropicMessages)
+    let req = sample_request()
+    let json = encode_anthropic_request(cfg, req)
+    let bytes = std.bytes.of_str(json)
+    let c = std.json.Cursor.new(bytes.view_of())
+    assert c.field("model")?.as_str()? == "test-model"
+    assert c.field("max_tokens")?.as_u64()? == 256
+    assert c.field("stream")?.as_bool()? == false
+    assert c.field("system")?.as_str()? == "You are TIA."
+    let msgs = c.field("messages")?
+    assert msgs.index(0)?.field("role")?.as_str()? == "user"
+    let user_block = msgs.index(0)?.field("content")?.index(0)?
+    assert user_block.field("type")?.as_str()? == "text"
+    let user_text = user_block.field("text")?.as_str()?
+    assert user_text.contains("\"world\"")
+    assert msgs.index(1)?.field("role")?.as_str()? == "assistant"
+    let acontent = msgs.index(1)?.field("content")?
+    assert acontent.index(0)?.field("type")?.as_str()? == "text"
+    assert acontent.index(1)?.field("type")?.as_str()? == "tool_use"
+    assert acontent.index(1)?.field("id")?.as_str()? == "call_1"
+    assert acontent.index(1)?.field("name")?.as_str()? == "read_file"
+    assert acontent.index(1)?.field("input")?.field("path")?.as_str()? == "a.blood"
+    assert msgs.index(2)?.field("role")?.as_str()? == "user"
+    let tool_block = msgs.index(2)?.field("content")?.index(0)?
+    assert tool_block.field("type")?.as_str()? == "tool_result"
+    assert tool_block.field("tool_use_id")?.as_str()? == "call_1"
+    assert tool_block.field("content")?.as_str()? == "file contents"
+    let tool = c.field("tools")?.index(0)?
+    assert tool.field("name")?.as_str()? == "read_file"
+    assert tool.field("input_schema")?.field("type")?.as_str()? == "object"
+}
+
+test "decode openai response with tool calls and usage" {
+    let body = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"Hello\",\"reasoning_content\":\"Think first\",\"tool_calls\":[{\"id\":\"call_9\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"a.blood\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"prompt_tokens_details\":{\"cached_tokens\":2},\"completion_tokens_details\":{\"reasoning_tokens\":3}}}"
+    let resp = parse_openai_response(body)?
+    assert resp.text == "Hello"
+    assert resp.thinking == "Think first"
+    assert resp.tool_calls.len() == 1
+    assert resp.tool_calls[0].id == "call_9"
+    assert resp.tool_calls[0].name == "read_file"
+    assert resp.tool_calls[0].arguments_json == "{\"path\":\"a.blood\"}"
+    assert resp.usage.input_tokens == 10
+    assert resp.usage.output_tokens == 5
+    assert resp.usage.cached_tokens == 2
+    assert resp.usage.thinking_tokens == 3
+    assert resp.finish_reason == "tool_calls"
+}
+
+test "decode anthropic response with thinking and tool use" {
+    let body = "{\"content\":[{\"type\":\"thinking\",\"thinking\":\"Plan\"},{\"type\":\"text\",\"text\":\"Hello\"},{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"read_file\",\"input\":{\"path\":\"b.blood\"}}],\"stop_reason\":\"tool_use\",\"usage\":{\"input_tokens\":12,\"output_tokens\":7,\"cache_read_input_tokens\":4}}"
+    let resp = parse_anthropic_response(body)?
+    assert resp.text == "Hello"
+    assert resp.thinking == "Plan"
+    assert resp.tool_calls.len() == 1
+    assert resp.tool_calls[0].id == "toolu_1"
+    assert resp.tool_calls[0].name == "read_file"
+    assert resp.tool_calls[0].arguments_json == "{\"path\":\"b.blood\"}"
+    assert resp.usage.input_tokens == 12
+    assert resp.usage.output_tokens == 7
+    assert resp.usage.cached_tokens == 4
+    assert resp.finish_reason == "tool_use"
+}
+
+test "sse parser handles one byte chunks" {
+    let stream = "event: message_start\r\nid: 7\r\ndata: {\"type\":\"message_start\"}\r\n\r\ndata: [DONE]\r\n\r\n"
+    let p = SseParser.new()
+    let got: Vec<SseEvent> = []
+    for i in 0..stream.len() {
+        let chunk = stream[i..i + 1].clone()
+        let evs = feed(mut p, chunk)
+        for e in move evs { got.push(e) }
+    }
+    let tail = finish(mut p)
+    for e in move tail { got.push(e) }
+    assert got.len() == 2
+    assert got[0].event_type == "message_start"
+    assert got[0].id == "7"
+    assert got[0].data == "{\"type\":\"message_start\"}"
+    assert got[1].data == "[DONE]"
+}
+
+test "sse parser handles weird split boundaries and multiline data" {
+    let p = SseParser.new()
+    let got: Vec<SseEvent> = []
+    let chunks: Vec<str> = ["data: a\r", "\n\r", "\ndata: b\n", "\ndata: line1\n", "data: line2\r\n\r", "\nevent: done\r\ndata: c"]
+    for chunk in chunks {
+        let evs = feed(mut p, chunk)
+        for e in move evs { got.push(e) }
+    }
+    let tail = finish(mut p)
+    for e in move tail { got.push(e) }
+    assert got.len() == 4
+    assert got[0].data == "a"
+    assert got[1].data == "b"
+    assert got[2].data == "line1\nline2"
+    assert got[3].event_type == "done"
+    assert got[3].data == "c"
+}
+
+test "openai delta assembler reassembles text and split tool args" {
+    let a = DeltaAssembler.openai()
+    let deltas: Vec<tia_core.StreamDelta> = []
+    let chunks: Vec<str> = [
+        "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\",\"reasoning_content\":\"th\"},\"finish_reason\":null}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"lo\",\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"write_file\",\"arguments\":\"{\\\"pa\"}}]},\"finish_reason\":null}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"th\\\":\\\"x\\\"}\"}}]},\"finish_reason\":null}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":9}}\n\n",
+        "data: [DONE]\n\n",
+    ]
+    let p = SseParser.new()
+    for chunk in chunks {
+        let evs = feed(mut p, chunk)
+        for ev in evs {
+            let ds = ingest_openai_sse(mut a, ev)
+            for d in move ds { deltas.push(d) }
+        }
+    }
+    let tail = finish(mut p)
+    for ev in tail {
+        let ds = ingest_openai_sse(mut a, ev)
+        for d in move ds { deltas.push(d) }
+    }
+    assert deltas.len() >= 8
+    let resp = finalize(a)
+    assert resp.text == "Hello"
+    assert resp.thinking == "th"
+    assert resp.tool_calls.len() == 1
+    assert resp.tool_calls[0].id == "call_1"
+    assert resp.tool_calls[0].name == "write_file"
+    assert resp.tool_calls[0].arguments_json == "{\"path\":\"x\"}"
+    assert resp.usage.input_tokens == 20
+    assert resp.usage.output_tokens == 9
+    assert resp.finish_reason == "tool_calls"
+}
+
+test "anthropic delta assembler reassembles text thinking and split tool args" {
+    let a = DeltaAssembler.anthropic()
+    let deltas: Vec<tia_core.StreamDelta> = []
+    let stream = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hi\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"th\"}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"read_file\",\"input\":{}}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"y\\\"}\"}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":5}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+    let p = SseParser.new()
+    let evs = feed(mut p, stream)
+    let tail = finish(mut p)
+    let all: Vec<SseEvent> = []
+    for e in move evs { all.push(e) }
+    for e in move tail { all.push(e) }
+    for ev in all {
+        let ds = ingest_anthropic_sse(mut a, ev)
+        for d in move ds { deltas.push(d) }
+    }
+    assert deltas.len() >= 7
+    let resp = finalize(a)
+    assert resp.text == "Hi"
+    assert resp.thinking == "th"
+    assert resp.tool_calls.len() == 1
+    assert resp.tool_calls[0].id == "toolu_1"
+    assert resp.tool_calls[0].name == "read_file"
+    assert resp.tool_calls[0].arguments_json == "{\"path\":\"y\"}"
+    assert resp.usage.input_tokens == 10
+    assert resp.usage.output_tokens == 5
+    assert resp.finish_reason == "tool_use"
+}
+
+test "mock provider deterministic completion and tool call" {
+    provide { LlmProvider.Mock } {
+        let cfg = sample_cfg(WireProtocol.Mock)
+        let msg = tia_core.message_text(tia_core.Role.User, "hello", false)
+        let req = LlmRequest {
+            system_prompt: "sys",
+            messages: [msg],
+            tools: [],
+            stream: false,
+        }
+        let r1 = LlmProvider.complete(cfg, req)?
+        let r2 = LlmProvider.complete(cfg, req)?
+        assert r1.text == "mock: hello"
+        assert r2.text == "mock: hello"
+        assert r1.usage.input_tokens > 0
+        let tool_msg = tia_core.message_text(tia_core.Role.User, "call:read_file {\"path\":\"z.blood\"}", false)
+        let tool_req = LlmRequest {
+            system_prompt: "",
+            messages: [tool_msg],
+            tools: [],
+            stream: false,
+        }
+        let r3 = LlmProvider.complete(cfg, tool_req)?
+        assert r3.finish_reason == "tool_calls"
+        assert r3.tool_calls.len() == 1
+        assert r3.tool_calls[0].name == "read_file"
+        assert r3.tool_calls[0].arguments_json == "{\"path\":\"z.blood\"}"
+    }
+}
+
+test "scripted provider and retry backoff" {
+    assert backoff_delay_ms(0, 100, 10000) == 100
+    assert backoff_delay_ms(1, 100, 10000) == 200
+    assert backoff_delay_ms(3, 100, 10000) == 800
+    assert backoff_delay_ms(20, 100, 10000) == 10000
+    assert backoff_delay_ms(0, 5000, 1000) == 1000
+    let resp = LlmResponse {
+        text: "scripted",
+        thinking: "",
+        tool_calls: [],
+        usage: tia_core.usage_empty(),
+        finish_reason: "stop",
+    }
+    provide { LlmProvider.Scripted([resp]) } {
+        let cfg = sample_cfg(WireProtocol.Mock)
+        let msg = tia_core.message_text(tia_core.Role.User, "hi", false)
+        let req = LlmRequest {
+            system_prompt: "",
+            messages: [msg],
+            tools: [],
+            stream: false,
+        }
+        let got = complete_with_retry(cfg, req, 2)?
+        assert got.text == "scripted"
+        let ok = try { LlmProvider.complete(cfg, req)?; true } catch { LlmError.EmptyResponse => false, _ => false }
+        assert !ok
+    }
+}
+
+test "complete_with_retry retries retryable errors" {
+    provide { LlmProvider.Mock } {
+        let cfg = sample_cfg(WireProtocol.Mock)
+        let bad_cfg = ProviderConfig {
+            protocol: WireProtocol.Mock,
+            base_url: "",
+            api_key: "",
+            model: "mock-rate-limited",
+            max_tokens: 16,
+            temperature_milli: 0,
+        }
+        let msg = tia_core.message_text(tia_core.Role.User, "hi", false)
+        let req = LlmRequest {
+            system_prompt: "",
+            messages: [msg],
+            tools: [],
+            stream: false,
+        }
+        let ok = try { complete_with_retry(bad_cfg, req, 2)?; true } catch {
+            LlmError.RateLimited { retry_after_ms } => if retry_after_ms == 10 { false } else { true },
+            _ => true,
+        }
+        assert !ok
+        let good = LlmProvider.complete(cfg, req)?
+        assert good.text == "mock: hi"
+    }
+}

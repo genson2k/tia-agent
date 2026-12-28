@@ -1,0 +1,12 @@
+Package {
+    name: "tia_tui"
+    version: "0.1.0"
+    caps: [.Env, .Tty, .Stdio, .Clock, .Scheduler]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "tia_core" }
+        Dep { name: "tia_motion" }
+        Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "fuzzy", source: .Blood }
+    ]
+}

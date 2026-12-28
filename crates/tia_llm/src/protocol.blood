@@ -1,0 +1,548 @@
+namespace tia_llm
+
+// ============================================================================
+// TIA-Agent LLM wire protocol types and codecs (OpenAI / Anthropic)
+// ============================================================================
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum WireProtocol {
+    OpenAiChat,
+    AnthropicMessages,
+    Mock,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ProviderConfig {
+    pub protocol: WireProtocol,
+    pub base_url: str,
+    pub api_key: str,
+    pub model: str,
+    pub max_tokens: u64,
+    pub temperature_milli: u64,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LlmRequest {
+    pub system_prompt: str,
+    pub messages: Vec<tia_core.Message>,
+    pub tools: Vec<tia_core.ToolSpec>,
+    pub stream: bool,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LlmResponse {
+    pub text: str,
+    pub thinking: str,
+    pub tool_calls: Vec<tia_core.ToolCall>,
+    pub usage: tia_core.Usage,
+    pub finish_reason: str,
+}
+
+@derive(Eq, Show)
+pub enum LlmError {
+    HttpFail { status: u64, detail: str },
+    JsonBad { detail: str },
+    NetworkFail { detail: str },
+    RateLimited { retry_after_ms: u64 },
+    EmptyResponse,
+}
+
+pub fn empty_response() -> LlmResponse {
+    LlmResponse {
+        text: "",
+        thinking: "",
+        tool_calls: [],
+        usage: tia_core.usage_empty(),
+        finish_reason: "",
+    }
+}
+
+// ----------------------------------------------------------------------------
+// JSON value helpers
+// ----------------------------------------------------------------------------
+
+priv fn json_parse(body: str) -> std.json.Value fails { LlmError } {
+    try {
+        std.json.Value.parse(body)?
+    } catch {
+        std.json.Bad { .. } => fail .JsonBad { detail: "malformed JSON" },
+    }
+}
+
+priv fn json_get(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    match v {
+        .Object { keys, values } => {
+            let found: Option<std.json.Value> = .None
+            loop (i: u64 = 0) {
+                if i >= keys.len() { break found }
+                if keys[i] == key {
+                    found = .Some(values[i].clone())
+                    break found
+                }
+                continue(i + 1)
+            }
+        },
+        _ => .None,
+    }
+}
+
+priv fn json_get_str(v: std.json.Value, key: str) -> str {
+    match json_get(v, key) {
+        .Some(x) => x.as_str() ?? "",
+        .None => "",
+    }
+}
+
+priv fn json_get_u64(v: std.json.Value, key: str) -> u64 {
+    match json_get(v, key) {
+        .Some(x) => x.as_u64() ?? 0,
+        .None => 0,
+    }
+}
+
+priv fn json_opt_u64(v: std.json.Value, key: str) -> Option<u64> {
+    match json_get(v, key) {
+        .Some(x) => x.as_u64(),
+        .None => .None,
+    }
+}
+
+priv fn json_get_list(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    match json_get(v, key) {
+        .Some(x) => {
+            match x {
+                .List { items } => {
+                    for i in 0..items.len() {
+                        out.push(items[i].clone())
+                    }
+                },
+                _ => (),
+            }
+        },
+        .None => (),
+    }
+    out
+}
+
+priv fn nested_u64(v: std.json.Value, outer: str, inner: str) -> u64 {
+    match json_get(v, outer) {
+        .Some(o) => json_get_u64(o, inner),
+        .None => 0,
+    }
+}
+
+priv fn json_to_args_string(v: std.json.Value) -> str {
+    match v.as_str() {
+        .Some(s) => s,
+        .None => std.text.show(v),
+    }
+}
+
+priv fn schema_value(schema: str) -> std.json.Value {
+    let fallback = std.json.Value.parse("{}") ?? std.json.Value.Null
+    std.json.Value.parse(schema) ?? fallback
+}
+
+// ----------------------------------------------------------------------------
+// Usage decoding (shared with sse.blood)
+// ----------------------------------------------------------------------------
+
+priv fn parse_openai_usage(root: std.json.Value) -> tia_core.Usage {
+    match json_get(root, "usage") {
+        .Some(uv) => {
+            let input = json_get_u64(uv, "prompt_tokens")
+            let output = json_get_u64(uv, "completion_tokens")
+            let cached = nested_u64(uv, "prompt_tokens_details", "cached_tokens")
+            let thinking = nested_u64(uv, "completion_tokens_details", "reasoning_tokens")
+            tia_core.Usage {
+                input_tokens: input,
+                output_tokens: output,
+                cached_tokens: cached,
+                thinking_tokens: thinking,
+            }
+        },
+        .None => tia_core.usage_empty(),
+    }
+}
+
+priv fn parse_anthropic_usage(v: std.json.Value) -> tia_core.Usage {
+    tia_core.Usage {
+        input_tokens: json_get_u64(v, "input_tokens"),
+        output_tokens: json_get_u64(v, "output_tokens"),
+        cached_tokens: json_get_u64(v, "cache_read_input_tokens"),
+        thinking_tokens: json_get_u64(v, "thinking_tokens"),
+    }
+}
+
+priv fn merge_anthropic_usage(cur: tia_core.Usage, v: std.json.Value) -> tia_core.Usage {
+    let input = cur.input_tokens
+    let output = cur.output_tokens
+    let cached = cur.cached_tokens
+    let thinking = cur.thinking_tokens
+    match json_opt_u64(v, "input_tokens") {
+        .Some(x) => { input = x },
+        .None => (),
+    }
+    match json_opt_u64(v, "output_tokens") {
+        .Some(x) => { output = x },
+        .None => (),
+    }
+    match json_opt_u64(v, "cache_read_input_tokens") {
+        .Some(x) => { cached = x },
+        .None => (),
+    }
+    match json_opt_u64(v, "thinking_tokens") {
+        .Some(x) => { thinking = x },
+        .None => (),
+    }
+    tia_core.Usage {
+        input_tokens: input,
+        output_tokens: output,
+        cached_tokens: cached,
+        thinking_tokens: thinking,
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Request encoding
+// ----------------------------------------------------------------------------
+
+priv fn text_from_parts(m: tia_core.Message) -> str {
+    let out = ""
+    for p in m.parts {
+        match p {
+            .Text { text } => {
+                if !out.is_empty() && !text.is_empty() { out.push("\n") }
+                out.push(text)
+            },
+            _ => (),
+        }
+    }
+    out
+}
+
+priv fn tool_calls_from_message(m: tia_core.Message) -> Vec<tia_core.ToolCall> {
+    let out: Vec<tia_core.ToolCall> = []
+    for p in m.parts {
+        match p {
+            .ToolUse { call } => out.push(call.clone()),
+            _ => (),
+        }
+    }
+    out
+}
+
+priv fn system_text(req: LlmRequest) -> str {
+    let out = req.system_prompt.clone()
+    for m in req.messages {
+        if m.role == tia_core.Role.System {
+            let t = text_from_parts(m)
+            if !t.is_empty() {
+                if !out.is_empty() { out.push("\n") }
+                out.push(t)
+            }
+        }
+    }
+    out
+}
+
+pub fn encode_openai_request(cfg: ProviderConfig, req: LlmRequest) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("model", cfg.model)
+    w.field_u64("max_tokens", cfg.max_tokens)
+    w.field_f64("temperature", cfg.temperature_milli.to_f64() / 1000.0)
+    w.field_bool("stream", req.stream)
+    w.field_array("messages", |mut mw: std.json.Writer| {
+        if !req.system_prompt.is_empty() {
+            mw.begin_object()
+            mw.field_str("role", "system")
+            mw.field_str("content", req.system_prompt)
+            mw.end_object()
+        }
+        for msg in req.messages {
+            match msg.role {
+                .System => {
+                    mw.begin_object()
+                    mw.field_str("role", "system")
+                    mw.field_str("content", text_from_parts(msg))
+                    mw.end_object()
+                },
+                .User => {
+                    mw.begin_object()
+                    mw.field_str("role", "user")
+                    mw.field_str("content", text_from_parts(msg))
+                    mw.end_object()
+                },
+                .Assistant => {
+                    let text = text_from_parts(msg)
+                    let calls = tool_calls_from_message(msg)
+                    mw.begin_object()
+                    mw.field_str("role", "assistant")
+                    mw.field_str("content", text)
+                    if calls.len() > 0 {
+                        mw.field_array("tool_calls", |mut tw: std.json.Writer| {
+                            for call in calls {
+                                tw.begin_object()
+                                tw.field_str("id", call.id)
+                                tw.field_str("type", "function")
+                                tw.field_object("function", |mut fw: std.json.Writer| {
+                                    fw.field_str("name", call.name)
+                                    fw.field_str("arguments", call.arguments_json)
+                                })
+                                tw.end_object()
+                            }
+                        })
+                    }
+                    mw.end_object()
+                },
+                .Tool => {
+                    let emitted = false
+                    for p in msg.parts {
+                        match p {
+                            .ToolOutput { result } => {
+                                emitted = true
+                                mw.begin_object()
+                                mw.field_str("role", "tool")
+                                mw.field_str("tool_call_id", result.call_id)
+                                mw.field_str("content", result.output)
+                                mw.end_object()
+                            },
+                            _ => (),
+                        }
+                    }
+                    if !emitted {
+                        mw.begin_object()
+                        mw.field_str("role", "tool")
+                        mw.field_str("content", text_from_parts(msg))
+                        mw.end_object()
+                    }
+                },
+            }
+        }
+    })
+    if req.tools.len() > 0 {
+        w.field_array("tools", |mut tw: std.json.Writer| {
+            for spec in req.tools {
+                tw.begin_object()
+                tw.field_str("type", "function")
+                tw.field_object("function", |mut fw: std.json.Writer| {
+                    fw.field_str("name", spec.name)
+                    fw.field_str("description", spec.description)
+                    fw.field("parameters", schema_value(spec.parameters_schema_json))
+                })
+                tw.end_object()
+            }
+        })
+    }
+    w.end_object()
+    w.finish()
+}
+
+pub fn encode_anthropic_request(cfg: ProviderConfig, req: LlmRequest) -> str {
+    let sys = system_text(req)
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("model", cfg.model)
+    w.field_u64("max_tokens", cfg.max_tokens)
+    w.field_f64("temperature", cfg.temperature_milli.to_f64() / 1000.0)
+    w.field_bool("stream", req.stream)
+    if !sys.is_empty() {
+        w.field_str("system", sys)
+    }
+    w.field_array("messages", |mut mw: std.json.Writer| {
+        for msg in req.messages {
+            match msg.role {
+                .System => (),
+                .User => {
+                    mw.begin_object()
+                    mw.field_str("role", "user")
+                    mw.field_array("content", |mut cw: std.json.Writer| {
+                        for p in msg.parts {
+                            match p {
+                                .Text { text } => {
+                                    cw.begin_object()
+                                    cw.field_str("type", "text")
+                                    cw.field_str("text", text)
+                                    cw.end_object()
+                                },
+                                .ToolOutput { result } => {
+                                    cw.begin_object()
+                                    cw.field_str("type", "tool_result")
+                                    cw.field_str("tool_use_id", result.call_id)
+                                    cw.field_str("content", result.output)
+                                    cw.end_object()
+                                },
+                                _ => (),
+                            }
+                        }
+                    })
+                    mw.end_object()
+                },
+                .Assistant => {
+                    mw.begin_object()
+                    mw.field_str("role", "assistant")
+                    mw.field_array("content", |mut cw: std.json.Writer| {
+                        for p in msg.parts {
+                            match p {
+                                .Text { text } => {
+                                    cw.begin_object()
+                                    cw.field_str("type", "text")
+                                    cw.field_str("text", text)
+                                    cw.end_object()
+                                },
+                                .Thinking { text } => {
+                                    cw.begin_object()
+                                    cw.field_str("type", "thinking")
+                                    cw.field_str("thinking", text)
+                                    cw.end_object()
+                                },
+                                .ToolUse { call } => {
+                                    cw.begin_object()
+                                    cw.field_str("type", "tool_use")
+                                    cw.field_str("id", call.id)
+                                    cw.field_str("name", call.name)
+                                    cw.field("input", schema_value(call.arguments_json))
+                                    cw.end_object()
+                                },
+                                _ => (),
+                            }
+                        }
+                    })
+                    mw.end_object()
+                },
+                .Tool => {
+                    mw.begin_object()
+                    mw.field_str("role", "user")
+                    mw.field_array("content", |mut cw: std.json.Writer| {
+                        for p in msg.parts {
+                            match p {
+                                .ToolOutput { result } => {
+                                    cw.begin_object()
+                                    cw.field_str("type", "tool_result")
+                                    cw.field_str("tool_use_id", result.call_id)
+                                    cw.field_str("content", result.output)
+                                    cw.end_object()
+                                },
+                                .Text { text } => {
+                                    cw.begin_object()
+                                    cw.field_str("type", "text")
+                                    cw.field_str("text", text)
+                                    cw.end_object()
+                                },
+                                _ => (),
+                            }
+                        }
+                    })
+                    mw.end_object()
+                },
+            }
+        }
+    })
+    if req.tools.len() > 0 {
+        w.field_array("tools", |mut tw: std.json.Writer| {
+            for spec in req.tools {
+                tw.begin_object()
+                tw.field_str("name", spec.name)
+                tw.field_str("description", spec.description)
+                tw.field("input_schema", schema_value(spec.parameters_schema_json))
+                tw.end_object()
+            }
+        })
+    }
+    w.end_object()
+    w.finish()
+}
+
+// ----------------------------------------------------------------------------
+// Response decoding
+// ----------------------------------------------------------------------------
+
+pub fn parse_openai_response(body: str) -> LlmResponse fails { LlmError } {
+    let root = json_parse(body)?
+    let choices = json_get_list(root, "choices")
+    if choices.is_empty() { fail .EmptyResponse }
+    let choice = choices[0].clone()
+    let message = match json_get(choice, "message") {
+        .Some(m) => m,
+        .None => fail .JsonBad { detail: "missing choices[0].message" },
+    }
+    let text = json_get_str(message, "content")
+    let thinking = json_get_str(message, "reasoning_content")
+    let calls: Vec<tia_core.ToolCall> = []
+    let raw_calls = json_get_list(message, "tool_calls")
+    for tc in raw_calls {
+        let id = json_get_str(tc, "id")
+        let func = match json_get(tc, "function") {
+            .Some(f) => f,
+            .None => std.json.Value.Null,
+        }
+        let name = json_get_str(func, "name")
+        let arguments_json = match json_get(func, "arguments") {
+            .Some(a) => json_to_args_string(a),
+            .None => "{}",
+        }
+        calls.push(tia_core.ToolCall {
+            id: id,
+            name: name,
+            arguments_json: arguments_json,
+            access: tia_core.ResourceAccess.Pure,
+        })
+    }
+    let finish_reason = json_get_str(choice, "finish_reason")
+    let usage = parse_openai_usage(root)
+    LlmResponse {
+        text: text,
+        thinking: thinking,
+        tool_calls: calls,
+        usage: usage,
+        finish_reason: finish_reason,
+    }
+}
+
+pub fn parse_anthropic_response(body: str) -> LlmResponse fails { LlmError } {
+    let root = json_parse(body)?
+    let blocks = json_get_list(root, "content")
+    if blocks.is_empty() { fail .EmptyResponse }
+    let text = ""
+    let thinking = ""
+    let calls: Vec<tia_core.ToolCall> = []
+    for block in blocks {
+        let typ = json_get_str(block, "type")
+        if typ == "text" {
+            let t = json_get_str(block, "text")
+            if !text.is_empty() && !t.is_empty() { text.push("\n") }
+            text.push(t)
+        } else if typ == "thinking" {
+            let t = json_get_str(block, "thinking")
+            if !thinking.is_empty() && !t.is_empty() { thinking.push("\n") }
+            thinking.push(t)
+        } else if typ == "tool_use" {
+            let id = json_get_str(block, "id")
+            let name = json_get_str(block, "name")
+            let input_val = match json_get(block, "input") {
+                .Some(i) => i,
+                .None => std.json.Value.parse("{}") ?? std.json.Value.Null,
+            }
+            calls.push(tia_core.ToolCall {
+                id: id,
+                name: name,
+                arguments_json: json_to_args_string(input_val),
+                access: tia_core.ResourceAccess.Pure,
+            })
+        }
+    }
+    let finish_reason = json_get_str(root, "stop_reason")
+    let usage = match json_get(root, "usage") {
+        .Some(uv) => parse_anthropic_usage(uv),
+        .None => tia_core.usage_empty(),
+    }
+    LlmResponse {
+        text: text,
+        thinking: thinking,
+        tool_calls: calls,
+        usage: usage,
+        finish_reason: finish_reason,
+    }
+}

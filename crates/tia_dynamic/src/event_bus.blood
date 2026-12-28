@@ -1,0 +1,114 @@
+namespace tia_dynamic
+
+/// A sequenced event stored in the bounded history.
+@derive(Eq, Show)
+pub struct EventRecord {
+    pub seq: u64,
+    pub event: tia_core.AgentEvent,
+}
+
+/// Bounded, sequenced, topic-counted event bus with pure fan-out helpers.
+pub struct EventBus {
+    priv capacity: u64,
+    priv next_seq: u64,
+    priv records: Vec<EventRecord>,
+    priv topics: Map<str, u64>,
+}
+
+pub fn EventBus.new(capacity: u64 = 1024) -> EventBus {
+    EventBus {
+        capacity,
+        next_seq: 0,
+        records: [],
+        topics: Map.new<str, u64>(),
+    }
+}
+
+/// Stable topic label for an `AgentEvent` variant.
+pub fn EventBus.topic_of(ev: tia_core.AgentEvent) -> str {
+    match ev {
+        .TurnStarted { .. } => "TurnStarted",
+        .StreamChunk { .. } => "StreamChunk",
+        .WaveStarted { .. } => "WaveStarted",
+        .ToolStarted { .. } => "ToolStarted",
+        .ToolCompleted { .. } => "ToolCompleted",
+        .ContextCompacted { .. } => "ContextCompacted",
+        .BranchSwitched { .. } => "BranchSwitched",
+        .PluginLog { .. } => "PluginLog",
+        .TurnSettled { .. } => "TurnSettled",
+        .TurnFailed { .. } => "TurnFailed",
+    }
+}
+
+/// Append an event, assign its sequence number, update topic counters, and enforce the ring bound.
+pub fn EventBus.emit(mut bus: EventBus, move ev: tia_core.AgentEvent) -> u64 {
+    let topic = EventBus.topic_of(ev)
+    bus.next_seq += 1
+    let seq = bus.next_seq
+    if bus.capacity > 0 {
+        bus.records.push(EventRecord { seq, event: ev })
+        if bus.records.len() > bus.capacity {
+            let drop_n = bus.records.len() - bus.capacity
+            bus.records.drop_front(drop_n)
+        }
+        let prev: u64 = match bus.topics.lookup(topic) {
+            .Some(c) => c.clone(),
+            .None => 0,
+        }
+        bus.topics.insert(topic, prev + 1)
+    }
+    seq
+}
+
+/// Most recent `limit` records in chronological order (`limit == 0` returns all retained).
+pub fn EventBus.recent(bus: EventBus, limit: u64) -> Vec<EventRecord> {
+    let n = bus.records.len()
+    let start: u64 = if limit == 0 || limit >= n { 0 } else { n - limit }
+    let out: Vec<EventRecord> = Vec.with_capacity(n - start)
+    for i in start..n {
+        let rec = bus.records[i]
+        out.push(EventRecord { seq: rec.seq, event: rec.event.clone() })
+    }
+    out
+}
+
+/// Total number of events ever emitted on this bus.
+pub fn EventBus.count(bus: EventBus) -> u64 {
+    bus.next_seq
+}
+
+/// Number of retained events currently in bounded history.
+pub fn EventBus.len(bus: EventBus) -> u64 {
+    bus.records.len()
+}
+
+/// Number of emitted events for one topic.
+pub fn EventBus.topic_count(bus: EventBus, topic: str) -> u64 {
+    match bus.topics.lookup(topic) {
+        .Some(c) => c.clone(),
+        .None => 0,
+    }
+}
+
+/// Retained records filtered to one topic, in chronological order.
+pub fn EventBus.filter_topic(bus: EventBus, topic: str) -> Vec<EventRecord> {
+    let out: Vec<EventRecord> = []
+    for i in 0..bus.records.len() {
+        let rec = bus.records[i]
+        if EventBus.topic_of(rec.event) == topic {
+            out.push(EventRecord { seq: rec.seq, event: rec.event.clone() })
+        }
+    }
+    out
+}
+
+/// Hook fan-out helper: returns every registered hook name matching `event_name` (or all when empty).
+pub fn EventBus.fan_out(hooks: Vec<str>, event_name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for h in hooks {
+        if event_name.is_empty() || h == event_name {
+            out.push(h.clone())
+        }
+    }
+    out
+}

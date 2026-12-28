@@ -1,0 +1,264 @@
+namespace tia_motion
+
+// ============================================================================
+// Telemetry Animation: smooth counters, stream pacer, spinners, shimmer, bars
+// (pure, zero FFI, built on pkg/motion)
+// ============================================================================
+
+/// Spring-damped continuous numeric counter for tokens/sec, total tokens,
+/// and cost micro-dollars.
+pub struct SmoothCounter {
+    pub value: motion.Value,
+}
+
+/// A counter resting at zero.
+pub fn SmoothCounter.new() -> SmoothCounter {
+    SmoothCounter { value: motion.rest(0.0) }
+}
+
+/// A counter resting at `initial`.
+pub fn SmoothCounter.at(initial: f32) -> SmoothCounter {
+    let v: f32 = if std.f32.is_finite(initial) && initial > 0.0 { initial } else { 0.0 }
+    SmoothCounter { value: motion.rest(v) }
+}
+
+/// Retarget the counter to `val` while preserving position and velocity.
+pub fn set_target(mut c: SmoothCounter, val: f32) {
+    let v: f32 = if std.f32.is_finite(val) && val > 0.0 { val } else { 0.0 }
+    motion.retarget(mut c.value, v)
+}
+
+/// Advance the counter spring by `dt_s` seconds. Returns whether it is still moving.
+pub fn step(mut c: SmoothCounter, dt_s: f32) -> bool {
+    let dt: f32 = if std.f32.is_finite(dt_s) && dt_s > 0.0 { dt_s } else { 0.0 }
+    motion.advance(mut c.value, motion.SETTLE.enter, dt, 0.01)
+}
+
+/// The counter's current value rounded to the nearest whole number.
+pub fn display_u64(c: SmoothCounter) -> u64 {
+    let x: f32 = c.value.x
+    if !(x > 0.0) { return 0 }
+    let r: f32 = std.f32.round(x)
+    if !(r > 0.0) { 0 } else { r.to_u64() }
+}
+
+/// Format the counter as a one-decimal rate, e.g. `"123.4 tok/s"`.
+pub fn format_rate(c: SmoothCounter) -> str {
+    let x: f32 = c.value.x
+    let safe: f32 = if std.f32.is_finite(x) && x > 0.0 { x } else { 0.0 }
+    let tenths: u64 = std.f32.round(safe * 10.0).to_u64()
+    let whole: u64 = tenths / 10
+    let frac: u64 = tenths % 10
+    let b: std.text.Builder = std.text.Builder.with_capacity(24)
+    b.push_u64(whole)
+    b.push_str(".")
+    b.push_u64(frac)
+    b.push_str(" tok/s")
+    std.text.Builder.finish(move b)
+}
+
+/// Counts UTF-8 scalar values in `s` without allocating.
+priv fn utf8_chars(s: str) -> u64 {
+    let n: u64 = s.len()
+    let count: u64 = 0
+    for i in 0..n {
+        if (s.byte(i) & 192) != 128 {
+            count += 1
+        }
+    }
+    count
+}
+
+/// Velocity-smoothed token stream pacer. Buffers bursty incoming SSE text chunks
+/// and drains an adaptive number of UTF-8-safe characters per frame.
+pub struct StreamPacer {
+    pub buffer: str,
+    /// Smoothed drain velocity in characters per second.
+    pub velocity: f32,
+    /// Fractional character carry between frames.
+    pub accumulator: f32,
+}
+
+/// An empty pacer at rest.
+pub fn StreamPacer.new() -> StreamPacer {
+    StreamPacer { buffer: "", velocity: 0.0, accumulator: 0.0 }
+}
+
+/// Buffer an incoming bursty chunk of text.
+pub fn push_chunk(mut p: StreamPacer, text: str) {
+    p.buffer.push(text)
+}
+
+/// Number of UTF-8 characters currently pending in the buffer.
+pub fn pending_len(p: StreamPacer) -> u64 {
+    utf8_chars(p.buffer)
+}
+
+/// Drain an adaptive, UTF-8-safe slice for one frame of `dt_s` seconds.
+pub fn drain_frame(mut p: StreamPacer, dt_s: f32) -> str {
+    let pending: u64 = utf8_chars(p.buffer)
+    if pending == 0 { return "" }
+    let dt: f32 = if std.f32.is_finite(dt_s) && dt_s > 0.0 { dt_s } else { 0.0 }
+    if dt <= 0.0 { return "" }
+
+    // Adaptive target velocity: a steady base reading flow plus a backlog term
+    // so large network bursts drain faster without jumping all at once.
+    let target: f32 = 90.0 + pending.to_f32() * 12.0
+    let alpha: f32 = std.f32.min(1.0, dt * 10.0)
+    p.velocity += (target - p.velocity) * alpha
+    if !(p.velocity > 0.0) { p.velocity = 1.0 }
+    p.accumulator += p.velocity * dt
+
+    let want_f: f32 = std.f32.floor(p.accumulator)
+    let want: u64 = if want_f > 0.0 { want_f.to_u64() } else { 0 }
+    if want > pending { want = pending }
+    if want == 0 {
+        // Guarantee forward progress so a tiny dt never stalls the stream.
+        want = 1
+        p.accumulator = 0.0
+    } else {
+        p.accumulator -= want.to_f32()
+        if p.accumulator < 0.0 { p.accumulator = 0.0 }
+    }
+
+    // Find the byte offset just past `want` complete UTF-8 characters.
+    let n: u64 = p.buffer.len()
+    let chars: u64 = 0
+    let stop: u64 = loop (i: u64 = 0) {
+        if i >= n || chars >= want { break i }
+        if (p.buffer.byte(i) & 192) != 128 {
+            chars += 1
+        }
+        continue(i + 1)
+    }
+    let end: u64 = std.text.floor_char_boundary(p.buffer, stop)
+    let chunk: str = p.buffer[0..end].clone()
+    if end >= n {
+        p.buffer = ""
+    } else {
+        let rest: str = p.buffer[end..n].clone()
+        p.buffer = rest
+    }
+    chunk
+}
+
+/// Drain every pending byte immediately, returning the exact remaining text.
+pub fn flush_all(mut p: StreamPacer) -> str {
+    let all: str = p.buffer.clone()
+    p.buffer = ""
+    p.velocity = 0.0
+    p.accumulator = 0.0
+    all
+}
+
+/// Selectable kinetic spinner styles for the Neon TUI.
+@derive(Copy, Eq, Show)
+pub enum SpinnerTheme {
+    Orbital,
+    BraillePulse,
+    NeonWave,
+    HexMatrix,
+}
+
+/// Return the spinner glyph for `theme` at `elapsed_s` (12 fps frame clock).
+pub fn spinner_frame(theme: SpinnerTheme, elapsed_s: f64) -> str {
+    let fps: f64 = 12.0
+    let idx: u64 = if elapsed_s > 0.0 && std.f64.is_finite(elapsed_s) {
+        std.f64.floor(elapsed_s * fps).to_u64()
+    } else {
+        0
+    }
+    match theme {
+        .Orbital => match idx % 8 {
+            0 => "◐"
+            1 => "◓"
+            2 => "◑"
+            3 => "◒"
+            4 => "◐"
+            5 => "◓"
+            6 => "◑"
+            _ => "◒"
+        }
+        .BraillePulse => match idx % 10 {
+            0 => "⠋"
+            1 => "⠙"
+            2 => "⠹"
+            3 => "⠸"
+            4 => "⠼"
+            5 => "⠴"
+            6 => "⠦"
+            7 => "⠧"
+            8 => "⠇"
+            _ => "⠏"
+        }
+        .NeonWave => match idx % 8 {
+            0 => "▁"
+            1 => "▂"
+            2 => "▃"
+            3 => "▄"
+            4 => "▅"
+            5 => "▆"
+            6 => "▇"
+            _ => "█"
+        }
+        .HexMatrix => match idx % 16 {
+            0 => "0"
+            1 => "1"
+            2 => "2"
+            3 => "3"
+            4 => "4"
+            5 => "5"
+            6 => "6"
+            7 => "7"
+            8 => "8"
+            9 => "9"
+            10 => "A"
+            11 => "B"
+            12 => "C"
+            13 => "D"
+            14 => "E"
+            _ => "F"
+        }
+    }
+}
+
+/// Smooth harmonic shimmer phase in `0.0 .. 1.0` for headers and status lines.
+pub fn neon_shimmer_phase(elapsed_s: f64, speed: f64) -> f32 {
+    let e: f64 = if std.f64.is_finite(elapsed_s) { elapsed_s } else { 0.0 }
+    let s: f64 = if std.f64.is_finite(speed) { speed } else { 0.0 }
+    let w: f64 = 0.5 + 0.5 * std.f64.sin(6.283185307179586 * e * s)
+    if !(w > 0.0) { 0.0 } else if w >= 1.0 { 1.0 } else { w.to_f32() }
+}
+
+/// Sub-cell eighth-block smooth progress bar (`▏▎▍▌▋▊▉█`) of `width` terminal cells.
+pub fn progress_bar_glyphs(ratio: f32, width: u64) -> str {
+    let b: std.text.Builder = std.text.Builder.with_capacity(width * 3)
+    if width == 0 {
+        return std.text.Builder.finish(move b)
+    }
+    let r: f32 = if !(ratio > 0.0) { 0.0 } else if ratio >= 1.0 { 1.0 } else { ratio }
+    let total: f32 = r * width.to_f32() * 8.0
+    for i in 0..width {
+        let fill_f: f32 = total - i.to_f32() * 8.0
+        let fill: u64 = if !(fill_f > 0.0) {
+            0
+        } else if fill_f >= 8.0 {
+            8
+        } else {
+            std.f32.floor(fill_f).to_u64()
+        }
+        let glyph: str = match fill {
+            0 => " "
+            1 => "▏"
+            2 => "▎"
+            3 => "▍"
+            4 => "▌"
+            5 => "▋"
+            6 => "▊"
+            7 => "▉"
+            _ => "█"
+        }
+        b.push_str(glyph)
+    }
+    std.text.Builder.finish(move b)
+}

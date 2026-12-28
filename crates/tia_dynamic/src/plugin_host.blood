@@ -1,0 +1,291 @@
+namespace tia_dynamic
+
+/// Errors surfaced by the sandboxed Lua plugin host.
+@derive(Eq, Show)
+pub enum PluginError {
+    LuaFail { detail: str },
+    PluginNotFound { name: str },
+    ToolNotFound { name: str },
+    StepLimitExceeded,
+}
+
+/// Verdict returned by a lifecycle hook.
+@derive(Eq, Show)
+pub enum HookVerdict {
+    Allow,
+    Deny { reason: str },
+    Modified { payload: str },
+}
+
+/// A slash command registered dynamically by a plugin.
+@derive(Eq, Show)
+pub struct DynamicCommand {
+    pub name: str,
+    pub description: str,
+    pub plugin_name: str,
+}
+
+priv struct HostState {
+    priv tools: Vec<tia_core.ToolSpec>,
+    priv commands: Vec<DynamicCommand>,
+    priv hooks: Vec<str>,
+    priv kv: Map<str, str>,
+    priv logs: Vec<str>,
+    priv active_plugin: str,
+}
+
+/// A capability-free plugin host wrapping a step-limited Lua 5.1 VM.
+pub struct PluginHost {
+    priv vm: lua.Vm,
+    priv state: std.sync.Shared<std.sync.Mutex<HostState>>,
+    priv max_steps: u64,
+}
+
+priv fn arg_str(args: [lua.Value], idx: u64) -> str {
+    if idx < args.len() {
+        match lua.Value.to_str(args[idx]) {
+            .Some(s) => s,
+            .None => "",
+        }
+    } else {
+        ""
+    }
+}
+
+priv layer Host.Dynamic(state: std.sync.Shared<std.sync.Mutex<HostState>>): lua.Host {
+    fn call(name: str, args: [lua.Value]) -> Vec<lua.Value> fails { lua.Error } {
+        if name == "tia_log" {
+            let plugin = arg_str(args, 0)
+            let msg = arg_str(args, 1)
+            std.sync.Shared.with_mutex(state) { mut st =>
+                st.logs.push("${plugin}: ${msg}")
+            }
+            return []
+        }
+        if name == "tia_register_tool" {
+            let tool_name = arg_str(args, 0)
+            let desc = arg_str(args, 1)
+            let schema = arg_str(args, 2)
+            std.sync.Shared.with_mutex(state) { mut st =>
+                st.tools.push(tia_core.ToolSpec {
+                    name: tool_name.clone(),
+                    description: desc.clone(),
+                    parameters_schema_json: schema.clone(),
+                    required_cap: .PluginSandbox,
+                    is_dynamic: true,
+                })
+            }
+            return []
+        }
+        if name == "tia_register_command" {
+            let cmd_name = arg_str(args, 0)
+            let desc = arg_str(args, 1)
+            std.sync.Shared.with_mutex(state) { mut st =>
+                let pname = st.active_plugin.clone()
+                st.commands.push(DynamicCommand {
+                    name: cmd_name.clone(),
+                    description: desc.clone(),
+                    plugin_name: pname,
+                })
+            }
+            return []
+        }
+        if name == "tia_register_hook" {
+            let ev = arg_str(args, 0)
+            std.sync.Shared.with_mutex(state) { mut st =>
+                let present = false
+                for h in st.hooks {
+                    if h == ev { present = true }
+                }
+                if !present { st.hooks.push(ev.clone()) }
+            }
+            return []
+        }
+        if name == "tia_kv_get" {
+            let key = arg_str(args, 0)
+            let found: Option<str> = std.sync.Shared.with_mutex(state) { st =>
+                match st.kv.lookup(key) {
+                    .Some(v) => .Some(v.clone()),
+                    .None => .None,
+                }
+            }
+            match found {
+                .Some(v) => return [lua.Value.from_str(v)],
+                .None => return [.Nil],
+            }
+        }
+        if name == "tia_kv_set" {
+            let key = arg_str(args, 0)
+            let val = arg_str(args, 1)
+            std.sync.Shared.with_mutex(state) { mut st =>
+                st.kv.insert(key.clone(), val.clone())
+            }
+            return []
+        }
+        fail lua.Error.host("unknown host function '$name'")
+    }
+
+    fn print(_line: str) {}
+}
+
+priv fn map_lua_error(e: lua.Error) -> PluginError {
+    match e.kind {
+        .Limit => .StepLimitExceeded,
+        _ => .LuaFail { detail: e.message.clone() },
+    }
+}
+
+pub fn PluginHost.new(max_steps: u64) -> PluginHost fails { PluginError } {
+    let limits: lua.Limits = lua.Limits { max_steps: max_steps }
+    let vm: lua.Vm = match try { lua.Vm.with_limits(limits)? } {
+        .Ok(v) => v,
+        .Err(e) => fail map_lua_error(e),
+    }
+    let names: [str; 6] = [
+        "tia_log",
+        "tia_register_tool",
+        "tia_register_command",
+        "tia_register_hook",
+        "tia_kv_get",
+        "tia_kv_set",
+    ]
+    for n in names {
+        match try { vm.register_fn(n)? } {
+            .Ok(_) => (),
+            .Err(e) => fail map_lua_error(e),
+        }
+    }
+    let state: std.sync.Shared<std.sync.Mutex<HostState>> =
+        std.sync.Shared.new_mutex<HostState>(HostState {
+            tools: [],
+            commands: [],
+            hooks: [],
+            kv: Map.new<str, str>(),
+            logs: [],
+            active_plugin: "",
+        })
+    PluginHost { vm, state, max_steps }
+}
+
+pub fn PluginHost.load_plugin(mut h: PluginHost, name: str, lua_source: str) fails { PluginError } {
+    if name.is_empty() {
+        fail .PluginNotFound { name: name.clone() }
+    }
+    std.sync.Shared.with_mutex(h.state) { mut st =>
+        st.active_plugin = name.clone()
+    }
+    let result = provide { Host.Dynamic(h.state) } {
+        try { h.vm.eval_with_host(lua_source)? }
+    }
+    std.sync.Shared.with_mutex(h.state) { mut st =>
+        st.active_plugin = ""
+    }
+    match result {
+        .Ok(_) => (),
+        .Err(e) => fail map_lua_error(e),
+    }
+}
+
+pub fn PluginHost.registered_tools(h: PluginHost) -> Vec<tia_core.ToolSpec> {
+    std.sync.Shared.with_mutex(h.state) { st => st.tools.clone() }
+}
+
+pub fn PluginHost.registered_commands(h: PluginHost) -> Vec<DynamicCommand> {
+    std.sync.Shared.with_mutex(h.state) { st => st.commands.clone() }
+}
+
+pub fn PluginHost.registered_hooks(h: PluginHost) -> Vec<str> {
+    std.sync.Shared.with_mutex(h.state) { st => st.hooks.clone() }
+}
+
+pub fn PluginHost.call_tool(mut h: PluginHost, tool_name: str, args_json: str) -> str fails { PluginError } {
+    let known = std.sync.Shared.with_mutex(h.state) { st =>
+        let found = false
+        for t in st.tools {
+            if t.name == tool_name { found = true }
+        }
+        found
+    }
+    if !known {
+        fail .ToolNotFound { name: tool_name.clone() }
+    }
+    let args: [lua.Value; 2] = [
+        lua.Value.from_str(tool_name),
+        lua.Value.from_str(args_json),
+    ]
+    let result = provide { Host.Dynamic(h.state) } {
+        try { h.vm.call_with_host("on_tool_call", args)? }
+    }
+    match result {
+        .Ok(v) => match lua.Value.to_str(v) {
+            .Some(s) => s,
+            .None => fail .LuaFail { detail: "on_tool_call did not return a string" },
+        },
+        .Err(e) => fail map_lua_error(e),
+    }
+}
+
+pub fn PluginHost.run_hook(mut h: PluginHost, event: str, payload: str) -> HookVerdict fails { PluginError } {
+    let args: [lua.Value; 2] = [
+        lua.Value.from_str(event),
+        lua.Value.from_str(payload),
+    ]
+    let result = provide { Host.Dynamic(h.state) } {
+        try { h.vm.call_with_host("on_hook", args)? }
+    }
+    match result {
+        .Ok(v) => {
+            let .Some(s) = lua.Value.to_str(v) else {
+                fail .LuaFail { detail: "on_hook did not return a string" }
+            }
+            if s.starts_with("deny:") {
+                return .Deny { reason: s[5..s.len()].trim().clone() }
+            }
+            if s == "allow" || s == "ok" {
+                return .Allow
+            }
+            if s.starts_with("modify:") {
+                return .Modified { payload: s[7..s.len()].clone() }
+            }
+            if s.starts_with("modified:") {
+                return .Modified { payload: s[9..s.len()].clone() }
+            }
+            .Modified { payload: s }
+        },
+        .Err(e) => fail map_lua_error(e),
+    }
+}
+
+pub fn PluginHost.run_command(mut h: PluginHost, cmd: str, arg: str) -> str fails { PluginError } {
+    let args: [lua.Value; 2] = [
+        lua.Value.from_str(cmd),
+        lua.Value.from_str(arg),
+    ]
+    let result = provide { Host.Dynamic(h.state) } {
+        try { h.vm.call_with_host("on_command", args)? }
+    }
+    match result {
+        .Ok(v) => match lua.Value.to_str(v) {
+            .Some(s) => s,
+            .None => fail .LuaFail { detail: "on_command did not return a string" },
+        },
+        .Err(e) => fail map_lua_error(e),
+    }
+}
+
+pub fn PluginHost.take_logs(mut h: PluginHost) -> Vec<str> {
+    std.sync.Shared.with_mutex(h.state) { mut st =>
+        let out = st.logs.clone()
+        st.logs.clear()
+        out
+    }
+}
+
+pub fn PluginHost.max_steps(h: PluginHost) -> u64 {
+    h.max_steps
+}
+
+/// Release the plugin host's shared state handle.
+pub fn PluginHost.close(move h: PluginHost) {
+    std.sync.Shared.release_mutex<HostState>(move h.state)
+}

@@ -1,0 +1,174 @@
+namespace tia_core
+
+// ============================================================================
+// Read-Write Conflict Dependency DAG + Kahn Topological Wave Scheduler
+// ============================================================================
+
+@derive(Eq, Show)
+pub struct WavePlan {
+    pub waves: Vec<Vec<u64>>,
+    pub total_calls: u64,
+    pub conflict_edges: u64,
+}
+
+/// Normalize a path purely lexically: collapse redundant slashes, `.` segments,
+/// and simple `..` backtracking. Never touches the filesystem.
+pub fn canonical_path(p: str) -> str {
+    let absolute: bool = p.starts_with("/")
+    let segs: Vec<str> = []
+    for part in p.split("/") {
+        if part.is_empty() || part == "." {
+            ()
+        } else if part == ".." {
+            if segs.len() > 0u64 && segs[segs.len() - 1u64] != ".." {
+                let _removed: str = try {
+                    segs.pop()?
+                } catch {
+                    std.NotFound {} => "",
+                }
+            } else if !absolute {
+                segs.push(part.clone())
+            }
+        } else {
+            segs.push(part.clone())
+        }
+    }
+    if segs.len() == 0u64 {
+        if absolute {
+            return "/"
+        }
+        return "."
+    }
+    let joined: str = std.text.join(segs, "/")
+    if absolute {
+        let out: str = "/"
+        out.push(joined)
+        out
+    } else {
+        joined
+    }
+}
+
+priv fn add_edge(mut adj: Vec<Vec<u64>>, mut indeg: Vec<u64>, from: u64, to: u64) {
+    adj[from].push(to)
+    indeg[to] = indeg[to] + 1u64
+}
+
+pub fn plan_tool_waves(calls: [ToolCall]) -> WavePlan {
+    let n: u64 = calls.len()
+    let adj: Vec<Vec<u64>> = Vec.new<Vec<u64>>()
+    for _ in 0..n {
+        adj.push(Vec.new<u64>())
+    }
+    let indeg: Vec<u64> = Vec.new<u64>()
+    for _ in 0..n {
+        indeg.push(0u64)
+    }
+    let last_writer: Map<str, u64> = Map.new<str, u64>()
+    let readers: Map<str, Vec<u64>> = Map.new<str, Vec<u64>>()
+    let last_barrier: Option<u64> = .None
+    let segment: Vec<u64> = []
+    let conflict_edges: u64 = 0u64
+
+    for i in 0..n {
+        match calls[i].access {
+            .Pure => {
+                match last_barrier {
+                    .Some(b) => {
+                        add_edge(mut adj, mut indeg, b, i)
+                        conflict_edges = conflict_edges + 1u64
+                    },
+                    .None => (),
+                }
+                segment.push(i)
+            },
+            .ReadPath { path } => {
+                let p: str = canonical_path(path)
+                match last_barrier {
+                    .Some(b) => {
+                        add_edge(mut adj, mut indeg, b, i)
+                        conflict_edges = conflict_edges + 1u64
+                    },
+                    .None => (),
+                }
+                match last_writer.lookup(p.clone()) {
+                    .Some(w) => {
+                        add_edge(mut adj, mut indeg, w, i)
+                        conflict_edges = conflict_edges + 1u64
+                    },
+                    .None => (),
+                }
+                readers.push_entry(p, i)
+                segment.push(i)
+            },
+            .WritePath { path } => {
+                let p: str = canonical_path(path)
+                match last_barrier {
+                    .Some(b) => {
+                        add_edge(mut adj, mut indeg, b, i)
+                        conflict_edges = conflict_edges + 1u64
+                    },
+                    .None => (),
+                }
+                match last_writer.lookup(p.clone()) {
+                    .Some(w) => {
+                        add_edge(mut adj, mut indeg, w, i)
+                        conflict_edges = conflict_edges + 1u64
+                    },
+                    .None => (),
+                }
+                match readers.lookup(p.clone()) {
+                    .Some(list) => {
+                        for r in list {
+                            add_edge(mut adj, mut indeg, r, i)
+                            conflict_edges = conflict_edges + 1u64
+                        }
+                    },
+                    .None => (),
+                }
+                let _ = readers.remove(p.clone())
+                last_writer.insert(p, i)
+                segment.push(i)
+            },
+            .Barrier => {
+                for prev in segment {
+                    add_edge(mut adj, mut indeg, prev, i)
+                    conflict_edges = conflict_edges + 1u64
+                }
+                match last_barrier {
+                    .Some(b) => {
+                        add_edge(mut adj, mut indeg, b, i)
+                        conflict_edges = conflict_edges + 1u64
+                    },
+                    .None => (),
+                }
+                segment.clear()
+                last_barrier = .Some(i)
+            },
+        }
+    }
+
+    let waves: Vec<Vec<u64>> = []
+    let ready: Vec<u64> = []
+    for i in 0..n {
+        if indeg[i] == 0u64 {
+            ready.push(i)
+        }
+    }
+    while ready.len() > 0u64 {
+        waves.push(ready.clone())
+        let next: Vec<u64> = []
+        for u in ready {
+            for v in adj[u] {
+                indeg[v] = indeg[v] - 1u64
+                if indeg[v] == 0u64 {
+                    next.push(v)
+                }
+            }
+        }
+        next.sort_by { a, b => std.Ord.cmp(a, b) }
+        ready = next
+    }
+
+    WavePlan { waves, total_calls: n, conflict_edges }
+}

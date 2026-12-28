@@ -1,0 +1,89 @@
+.blood/pkgs/dd5925ef2d68d1d61b49b208efe91a40fb15fbace348de6be18e477b19e61703/format.blood:
+  impl Eq for lua.AltForm
+  impl Eq for lua.FloatStyle
+  impl Eq for lua.HexCase
+  impl Eq for lua.PadAlign
+.blood/pkgs/dd5925ef2d68d1d61b49b208efe91a40fb15fbace348de6be18e477b19e61703/lexer.blood:
+  impl Eq for lua.LongMode
+  impl Eq for lua.TokKind
+.blood/pkgs/dd5925ef2d68d1d61b49b208efe91a40fb15fbace348de6be18e477b19e61703/parser.blood:
+  impl Eq for lua.BinOp
+  impl Eq for lua.CallReceiver
+  impl Eq for lua.ExprDesc
+  impl Eq for lua.FuncKind
+  impl Eq for lua.LhsTarget
+  impl Eq for lua.ResolvedVar
+  impl Eq for lua.VarargMode
+  pub fn compile(src: [u8], limits: Limits = Limits.standard()) -> Chunk fails { Error }
+.blood/pkgs/dd5925ef2d68d1d61b49b208efe91a40fb15fbace348de6be18e477b19e61703/pattern.blood:
+  impl Eq for lua.CapValue
+  impl Eq for lua.Capture
+  impl Eq for lua.CaptureState
+  impl Eq for lua.EmptyCapture
+  impl Eq for lua.PatMode
+.blood/pkgs/dd5925ef2d68d1d61b49b208efe91a40fb15fbace348de6be18e477b19e61703/types.blood:
+  pub struct Chunk
+  pub struct Entry
+  impl Eq for lua.ArithOp
+  impl Eq for lua.BaseFn
+  impl Eq for lua.BitFn
+  impl Eq for lua.BuiltinModule
+  impl Eq for lua.ClosureKind
+  impl Eq for lua.CompactMode
+  impl std.Eq for lua.Entry
+  impl Eq for lua.ErrorKind
+  impl Eq for lua.Key
+  impl Eq for lua.Limits
+  impl Eq for lua.MathFn
+  impl Eq for lua.MeterMode
+  impl Eq for lua.Native
+  impl Eq for lua.NilFieldHint
+  impl Eq for lua.Op
+  impl Eq for lua.StringFn
+  impl Eq for lua.TableFn
+  impl Eq for lua.UpvalDesc
+  impl std.Eq for lua.Value
+  pub struct Error
+  pub fn Error.host(message: str) -> Error
+  pub enum ErrorKind
+  pub service Host default Host.Null
+  pub layer Host.Null: Host
+  pub struct Limits
+  pub fn Limits.standard() -> Limits
+  impl std.Show for lua.Error
+  impl Show for lua.ErrorKind
+  pub enum Value
+  pub fn Value.as_bool(v: Value) -> Option<bool>
+  pub fn Value.as_bytes_view(v: Value) -> Option<[u8]>
+  pub fn Value.as_i64(v: Value) -> Option<i64>
+  pub fn Value.as_num(v: Value) -> Option<f64>
+  pub fn Value.from_i64(n: i64) -> Value
+  pub fn Value.from_str(s: str) -> Value
+  pub fn Value.get_view(v: Value, key: str) -> Option<view Value>
+  pub fn Value.is_nil(v: Value) -> bool
+  pub fn Value.to_str(v: Value) -> Option<str>
+  pub fn Value.type_name(v: Value) -> str
+  pub struct Vm
+.blood/pkgs/dd5925ef2d68d1d61b49b208efe91a40fb15fbace348de6be18e477b19e61703/vm.blood:
+  impl Eq for lua.CallMode
+  impl Eq for lua.ReturnMode
+  pub fn Vm.call(mut vm: Vm, name: str, args: [Value]) -> Value fails { Error }
+  pub fn Vm.call_with_host( mut vm: Vm, name: str, args: [Value], ) -> Value needs { Host } fails { Error }
+  pub fn Vm.collect(mut vm: Vm)
+  pub fn Vm.eval(mut vm: Vm, src: [u8]) -> Value fails { Error }
+  pub fn Vm.eval_with_host(mut vm: Vm, src: [u8]) -> Value needs { Host } fails { Error }
+  pub fn Vm.get_global(mut vm: Vm, name: str) -> Value fails { Error }
+  pub fn Vm.new() -> Vm fails { Error }
+  pub fn Vm.register_fn(mut vm: Vm, name: str) fails { Error }
+  pub fn Vm.run(mut vm: Vm, chunk: Chunk) -> Value fails { Error }
+  pub fn Vm.run_all(mut vm: Vm, chunk: Chunk) -> Vec<Value> fails { Error }
+  pub fn Vm.run_all_with_host(mut vm: Vm, chunk: Chunk) -> Vec<Value> needs { Host } fails { Error }
+  pub fn Vm.run_with_host(mut vm: Vm, chunk: Chunk) -> Value needs { Host } fails { Error }
+  pub fn Vm.set_global(mut vm: Vm, name: str, value: Value) fails { Error }
+  pub fn Vm.set_limits(mut vm: Vm, limits: Limits)
+  pub fn Vm.set_seed(mut vm: Vm, seed: u64)
+  pub fn Vm.take_output(mut vm: Vm) -> Vec<str>
+  pub fn Vm.with_hash_key( key: std.crypto.SipKey, limits: Limits = Limits.standard(), ) -> Vm fails { Error }
+  pub fn Vm.with_limits(limits: Limits) -> Vm fails { Error }
+  pub fn eval(src: [u8], limits: Limits = Limits.standard()) -> Value fails { Error }
+  pub fn eval_with_host( src: [u8], limits: Limits = Limits.standard(), ) -> Value needs { Host } fails { Error }

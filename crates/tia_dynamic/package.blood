@@ -1,0 +1,10 @@
+Package {
+    name: "tia_dynamic"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "tia_core" }
+        Dep { name: "lua", source: .Blood }
+        Dep { name: "fuzzy", source: .Blood }
+    ]
+}

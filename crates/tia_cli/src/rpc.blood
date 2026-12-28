@@ -1,0 +1,149 @@
+namespace tia_cli
+
+// ============================================================================
+// Headless NDJSON RPC handler for swarm orchestration
+// ============================================================================
+
+priv fn rpc_error(msg: str) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_bool("ok", false)
+    w.field_str("error", msg)
+    w.end_object()
+    w.finish()
+}
+
+pub fn handle_rpc_line(
+    mut rt: AgentRuntime,
+    line: str,
+) -> (str, bool) needs { tia_llm.LlmProvider, std.sys.Fs, std.sys.Process } {
+    let bytes = std.bytes.of_str(line.trim().clone())
+    let c: std.json.Cursor = std.json.Cursor.new(bytes.view_of())
+    let cmd: str = try { c.str_or("cmd", "")? } catch { std.json.Bad { .. } => "" }
+    if cmd.is_empty() {
+        return (rpc_error("missing or invalid cmd field"), false)
+    }
+
+    if cmd == "prompt" {
+        let text: str = try { c.str_or("text", "")? } catch { std.json.Bad { .. } => "" }
+        let report: TurnReport = run_turn(mut rt, text)
+        let w = std.json.Writer.new()
+        w.begin_object()
+        w.field_bool("ok", true)
+        w.field_str("reply", report.reply)
+        w.field_u64("waves_executed", report.waves_executed)
+        w.field_u64("tool_calls_executed", report.tool_calls_executed)
+        w.field_u64("tool_calls_denied", report.tool_calls_denied)
+        w.field_bool("compacted", report.compacted)
+        w.field_str("final_phase", tia_core.phase_name(report.final_phase))
+        w.field_object("usage", |mut uw: std.json.Writer| {
+            uw.field_u64("input_tokens", report.usage.input_tokens)
+            uw.field_u64("output_tokens", report.usage.output_tokens)
+            uw.field_u64("cached_tokens", report.usage.cached_tokens)
+            uw.field_u64("thinking_tokens", report.usage.thinking_tokens)
+        })
+        w.end_object()
+        return (w.finish(), false)
+    }
+
+    if cmd == "branch" {
+        let name: str = try { c.str_or("name", "")? } catch { std.json.Bad { .. } => "" }
+        if name.is_empty() {
+            return (rpc_error("branch requires name"), false)
+        }
+        let err: str = try {
+            tia_core.create_branch(mut rt.dag, name.clone())?
+            ""
+        } catch {
+            e => "$e"
+        }
+        if !err.is_empty() {
+            return (rpc_error(err), false)
+        }
+        let w = std.json.Writer.new()
+        w.begin_object()
+        w.field_bool("ok", true)
+        w.field_str("branch", name)
+        w.field_str("active_branch", rt.dag.active_branch)
+        w.end_object()
+        return (w.finish(), false)
+    }
+
+    if cmd == "checkout" {
+        let name: str = try { c.str_or("name", "")? } catch { std.json.Bad { .. } => "" }
+        if name.is_empty() {
+            return (rpc_error("checkout requires name"), false)
+        }
+        let err: str = try {
+            tia_core.checkout_branch(mut rt.dag, name.clone())?
+            ""
+        } catch {
+            e => "$e"
+        }
+        if !err.is_empty() {
+            return (rpc_error(err), false)
+        }
+        let head: u64 = rt.dag.head ?? 0u64
+        rt.bus.emit(move tia_core.AgentEvent.BranchSwitched {
+            branch_name: name.clone(),
+            head_node: head,
+        })
+        let w = std.json.Writer.new()
+        w.begin_object()
+        w.field_bool("ok", true)
+        w.field_str("branch", name)
+        w.field_u64("head_node", head)
+        w.end_object()
+        return (w.finish(), false)
+    }
+
+    if cmd == "load_plugin" {
+        let name: str = try { c.str_or("name", "")? } catch { std.json.Bad { .. } => "" }
+        let source: str = try { c.str_or("source", "")? } catch { std.json.Bad { .. } => "" }
+        if name.is_empty() {
+            return (rpc_error("load_plugin requires name"), false)
+        }
+        let err: str = try {
+            load_lua_plugin(mut rt, name, source)?
+            ""
+        } catch {
+            e => "$e"
+        }
+        if !err.is_empty() {
+            return (rpc_error(err), false)
+        }
+        let tool_count: u64 = rt.plugins.registered_tools().len()
+        let w = std.json.Writer.new()
+        w.begin_object()
+        w.field_bool("ok", true)
+        w.field_str("plugin", name)
+        w.field_u64("tools", tool_count)
+        w.end_object()
+        return (w.finish(), false)
+    }
+
+    if cmd == "status" {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        w.field_bool("ok", true)
+        w.field_str("active_branch", rt.dag.active_branch)
+        w.field_u64("node_count", rt.dag.nodes.len())
+        w.field_u64("tool_count", all_tools(rt).len())
+        w.field_u64("event_count", rt.bus.count())
+        w.field_u64("skill_count", rt.skills.len())
+        w.field_str("phase", tia_core.phase_name(rt.fsm.phase))
+        w.end_object()
+        return (w.finish(), false)
+    }
+
+    if cmd == "quit" {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        w.field_bool("ok", true)
+        w.field_bool("bye", true)
+        w.end_object()
+        return (w.finish(), true)
+    }
+
+    (rpc_error("unknown cmd: $cmd"), false)
+}

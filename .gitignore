@@ -1,0 +1,7 @@
+# Blood build artifacts & local caches
+.blood/
+/tia
+*.o
+*.ll
+*.profdata
+*.tmp

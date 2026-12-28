@@ -1,0 +1,283 @@
+namespace tia_core
+
+// ============================================================================
+// Content-Addressed Arena Session DAG (caps: [] — pure, zero I/O)
+// ============================================================================
+
+@derive(Eq, Show, std.Json)
+pub struct SessionNode {
+    pub id: u64,
+    pub parent: Option<u64>,
+    pub depth: u64,
+    pub content_hash: u64,
+    pub message: Message,
+    pub branch_tag: str,
+    pub turn_index: u64,
+}
+
+pub struct SessionDag {
+    pub nodes: Vec<SessionNode>,
+    pub head: Option<u64>,
+    pub branches: Map<str, u64>,
+    pub active_branch: str,
+}
+
+@derive(Eq, Show, std.Json)
+priv enum DagLine {
+    Node { node: SessionNode },
+    Branch { name: str, head: u64 },
+    Meta { active_branch: str, head: Option<u64> },
+}
+
+priv const FNV_OFFSET: u64 = 14695981039346656037u64
+priv const FNV_PRIME: u64 = 1099511628211u64
+
+priv fn role_tag(r: Role) -> u64 {
+    match r {
+        .System => 1u64,
+        .User => 2u64,
+        .Assistant => 3u64,
+        .Tool => 4u64,
+    }
+}
+
+priv fn compute_content_hash(parent_hash: u64, role: Role, text: str) -> u64 {
+    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64 + text.len())
+    buf.push_u64_le(parent_hash)
+    buf.push_u64_le(role_tag(role))
+    buf.push_u64_le(text.len())
+    buf.push_str(text)
+    std.hash.fnv1a_from(FNV_OFFSET, buf.view_of())
+}
+
+pub fn SessionDag.new() -> SessionDag {
+    SessionDag {
+        nodes: Vec.new<SessionNode>(),
+        head: .None,
+        branches: Map.new<str, u64>(),
+        active_branch: "main",
+    }
+}
+
+pub fn append(mut dag: SessionDag, move msg: Message, turn_index: u64) -> u64 {
+    let parent: Option<u64> = dag.head
+    let parent_hash: u64 = match parent {
+        .Some(pid) => match dag.nodes.get_view(pid) {
+            .Some(n) => n.content_hash,
+            .None => 0u64,
+        },
+        .None => 0u64,
+    }
+    let depth: u64 = match parent {
+        .Some(pid) => match dag.nodes.get_view(pid) {
+            .Some(n) => n.depth + 1u64,
+            .None => 0u64,
+        },
+        .None => 0u64,
+    }
+    let text: str = message_plain_text(msg)
+    let hash: u64 = compute_content_hash(parent_hash, msg.role, text)
+    let id: u64 = dag.nodes.len()
+    let bname: str = dag.active_branch.clone()
+    let node: SessionNode = SessionNode {
+        id,
+        parent,
+        depth,
+        content_hash: hash,
+        message: msg,
+        branch_tag: bname.clone(),
+        turn_index,
+    }
+    dag.nodes.push(node)
+    dag.head = .Some(id)
+    dag.branches.insert(bname, id)
+    id
+}
+
+pub fn create_branch(mut dag: SessionDag, name: str) fails { CoreError } {
+    if dag.branches.contains(name) {
+        fail .BranchExists { name: name.clone() }
+    }
+    let h: u64 = match dag.head {
+        .Some(id) => id,
+        .None => fail .NotFound { id: 0u64 },
+    }
+    dag.branches.insert(name.clone(), h)
+    dag.active_branch = name.clone()
+}
+
+pub fn checkout_branch(mut dag: SessionDag, name: str) fails { CoreError } {
+    match dag.branches.lookup(name) {
+        .Some(id) => {
+            dag.head = .Some(id)
+            dag.active_branch = name.clone()
+        },
+        .None => fail .BranchNotFound { name: name.clone() },
+    }
+}
+
+pub fn checkout_node(mut dag: SessionDag, id: u64) fails { CoreError } {
+    if id >= dag.nodes.len() {
+        fail .NotFound { id }
+    }
+    dag.head = .Some(id)
+}
+
+priv fn node_parent(dag: SessionDag, id: u64) -> Option<u64> {
+    match dag.nodes.get_view(id) {
+        .Some(n) => n.parent,
+        .None => .None,
+    }
+}
+
+priv fn node_depth(dag: SessionDag, id: u64) -> u64 {
+    match dag.nodes.get_view(id) {
+        .Some(n) => n.depth,
+        .None => 0u64,
+    }
+}
+
+pub fn active_lineage(dag: SessionDag) -> Vec<SessionNode> {
+    let out: Vec<SessionNode> = []
+    loop (cur: Option<u64> = dag.head) {
+        match cur {
+            .Some(id) => match dag.nodes.get_cloned(id) {
+                .Some(node) => {
+                    let p: Option<u64> = node.parent
+                    out.push(node)
+                    continue(p)
+                },
+                .None => break (),
+            },
+            .None => break (),
+        }
+    }
+    out.reverse()
+    out
+}
+
+pub fn lca(dag: SessionDag, a: u64, b: u64) -> Option<u64> {
+    if a >= dag.nodes.len() || b >= dag.nodes.len() {
+        return .None
+    }
+    let x: u64 = a
+    let y: u64 = b
+    let dx: u64 = node_depth(dag, x)
+    let dy: u64 = node_depth(dag, y)
+    while dx > dy {
+        match node_parent(dag, x) {
+            .Some(p) => {
+                x = p
+                dx = dx - 1u64
+            },
+            .None => return .None,
+        }
+    }
+    while dy > dx {
+        match node_parent(dag, y) {
+            .Some(p) => {
+                y = p
+                dy = dy - 1u64
+            },
+            .None => return .None,
+        }
+    }
+    while x != y {
+        let px: Option<u64> = node_parent(dag, x)
+        let py: Option<u64> = node_parent(dag, y)
+        match (px, py) {
+            (.Some(nx), .Some(ny)) => {
+                x = nx
+                y = ny
+            },
+            _ => return .None,
+        }
+    }
+    .Some(x)
+}
+
+pub fn branch_names(dag: SessionDag) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in dag.branches.keys_view() {
+        out.push(k.clone())
+    }
+    out.sort_by { a, b => std.text.cmp(a, b) }
+    out
+}
+
+pub fn to_jsonl(dag: SessionDag) -> str {
+    let out: str = ""
+    for i in 0..dag.nodes.len() {
+        match dag.nodes.get_cloned(i) {
+            .Some(n) => {
+                let line: DagLine = DagLine.Node { node: n }
+                out.push(std.json.encode(line))
+                out.push("\n")
+            },
+            .None => (),
+        }
+    }
+    let names: Vec<str> = branch_names(dag)
+    for name in names {
+        match dag.branches.lookup(name) {
+            .Some(h) => {
+                let line: DagLine = DagLine.Branch { name: name.clone(), head: h }
+                out.push(std.json.encode(line))
+                out.push("\n")
+            },
+            .None => (),
+        }
+    }
+    let meta: DagLine = DagLine.Meta { active_branch: dag.active_branch.clone(), head: dag.head }
+    out.push(std.json.encode(meta))
+    out.push("\n")
+    out
+}
+
+pub fn from_jsonl(text: str) -> SessionDag fails { CoreError } {
+    let dag: SessionDag = SessionDag.new()
+    let lines: Vec<str> = text.lines()
+    let line_no: u64 = 0u64
+    let saw_meta: bool = false
+    for line in lines {
+        line_no = line_no + 1u64
+        let trimmed: str = line.trim()
+        if !trimmed.is_empty() {
+            let decoded: DagLine = try {
+                std.json.decode<DagLine>(trimmed)?
+            } catch {
+                std.json.Bad { .. } => fail .MalformedJsonl { line: line_no, detail: "invalid json" },
+            }
+            match decoded {
+                .Node { node } => {
+                    if node.id != dag.nodes.len() {
+                        fail .MalformedJsonl { line: line_no, detail: "non-contiguous node id" }
+                    }
+                    dag.nodes.push(node)
+                    if dag.head is .None {
+                        dag.head = .Some(line_no - 1u64)
+                    }
+                },
+                .Branch { name, head } => {
+                    dag.branches.insert(name, head)
+                },
+                .Meta { active_branch, head } => {
+                    dag.active_branch = active_branch
+                    dag.head = head
+                    saw_meta = true
+                },
+            }
+        }
+    }
+    if !saw_meta && dag.nodes.len() > 0u64 {
+        dag.head = .Some(dag.nodes.len() - 1u64)
+    }
+    if dag.branches.len() == 0u64 && dag.nodes.len() > 0u64 {
+        let bname: str = dag.active_branch.clone()
+        match dag.head {
+            .Some(h) => dag.branches.insert(bname, h),
+            .None => (),
+        }
+    }
+    dag
+}

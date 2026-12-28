@@ -1,0 +1,1958 @@
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/algebra.blood:
+  impl std.Eq for http.MethodSet
+  impl std.Eq for http.ResponseHead
+  pub struct MethodSet
+  pub fn MethodSet.all_standard() -> MethodSet
+  pub fn MethodSet.bits(set: MethodSet) -> u32
+  pub fn MethodSet.contains(set: MethodSet, method: Method) -> bool
+  pub fn MethodSet.empty() -> MethodSet
+  pub fn MethodSet.insert(mut set: MethodSet, method: Method)
+  pub fn MethodSet.intersect(a: MethodSet, b: MethodSet) -> MethodSet
+  pub fn MethodSet.is_empty(set: MethodSet) -> bool
+  pub fn MethodSet.len(set: MethodSet) -> u32
+  pub fn MethodSet.of(method: Method) -> MethodSet
+  pub fn MethodSet.remove(mut set: MethodSet, method: Method)
+  pub fn MethodSet.union(a: MethodSet, b: MethodSet) -> MethodSet
+  pub fn MethodSet.with(set: MethodSet, method: Method) -> MethodSet
+  pub struct ResponseHead
+  pub fn ResponseHead.content_type(h: ResponseHead) -> Option<str>
+  pub fn ResponseHead.header(h: ResponseHead, name: str) -> Option<str>
+  pub fn ResponseHead.new(status: u16) -> ResponseHead
+  pub fn ResponseHead.ok() -> ResponseHead
+  pub fn ResponseHead.sse() -> ResponseHead
+  pub fn ResponseHead.with_added_header(move h: ResponseHead, name: str, value: str) -> ResponseHead fails { InvalidHeader }
+  pub fn ResponseHead.with_content_type(move h: ResponseHead, media_type: str) -> ResponseHead fails { InvalidHeader }
+  pub fn ResponseHead.with_header(move h: ResponseHead, name: str, value: str) -> ResponseHead fails { InvalidHeader }
+  impl std.Show for http.MethodSet
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/app/api.blood:
+  pub trait Api
+  pub struct Api.Attrs
+  pub struct ApiContract
+  pub fn ApiContract.find(c: ApiContract, name: str) -> Option<EndpointContract>
+  pub fn ApiContract.openapi(c: ApiContract) -> str
+  pub fn ApiContract.to_endpoints(c: ApiContract) -> Vec<Endpoint>
+  pub trait ApiTable
+  pub struct EndpointContract
+  pub fn EndpointContract.to_endpoint(ep: EndpointContract) -> Endpoint
+  impl Eq for http.ApiContract
+  impl Eq for http.EndpointContract
+  impl Eq for http.ParamContract
+  impl Eq for http.ParamIn
+  pub struct ParamContract
+  pub enum ParamIn
+  impl Show for http.ApiContract
+  impl Show for http.EndpointContract
+  impl Show for http.ParamContract
+  impl Show for http.ParamIn
+  pub trait body
+  pub trait connect
+  pub trait cookies
+  pub trait delete
+  pub trait form
+  pub trait get
+  pub trait head
+  pub trait headers
+  pub trait last_wins
+  pub trait mount
+  pub trait options
+  pub trait patch
+  pub trait post
+  pub trait put
+  pub trait query
+  pub trait query_params
+  pub trait query_struct
+  pub trait raw_body
+  pub trait request
+  pub trait trace
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/app/app.blood:
+  pub service App
+  pub struct At<R>
+  pub fn At.bearer<R>(r: At<R>) -> Option<str>
+  pub fn At.head<R>(r: At<R>) -> RequestHead
+  pub fn At.header<R>(r: At<R>, name: str) -> Option<str>
+  pub fn At.into_request<R>(move r: At<R>) -> Request
+  pub fn At.method<R>(r: At<R>) -> Method
+  pub fn At.new<R>(move req: Request, move table: R) -> At<R>
+  pub fn At.param<R>(r: At<R>, idx: u64) -> Option<str>
+  pub fn At.path<R>(r: At<R>) -> [u8] from { r }
+  pub fn At.query<R>(r: At<R>) -> [u8] from { r }
+  pub fn At.query_span<R>(r: At<R>) -> std.bytes.Span
+  pub fn At.route_id<R>(r: At<R>) -> u32
+  pub fn At.route_pattern<R>(r: At<R>) -> Option<view str> from { r }
+  pub fn At.wire<R>(r: At<R>) -> WireRequest
+  pub service BodyIO
+  pub layer http.BodyIO.Buffered(move data: std.bytes.Bytes): BodyIO
+  pub layer http.BodyIO.Empty: BodyIO
+  pub linear struct BodyReader
+  pub fn BodyReader.from_token(token: u64) -> BodyReader
+  pub fn BodyReader.into_token(move r: BodyReader) -> u64
+  pub fn BodyReader.new() -> BodyReader
+  pub fn BodyReader.set_token(mut r: BodyReader, token: u64)
+  pub fn BodyReader.token(r: BodyReader) -> u64
+  pub struct Request
+  pub fn Request.bearer(req: Request) -> Option<str>
+  pub fn Request.body_bytes(req: Request) -> [u8] from { req }
+  pub fn Request.from_wire(wire: WireRequest, move rx: std.bytes.Bytes) -> Request
+  pub fn Request.head(req: Request) -> RequestHead
+  pub fn Request.header(req: Request, name: str) -> Option<str>
+  pub fn Request.into_rx(move req: Request) -> std.bytes.Bytes
+  pub fn Request.json<T: std.Json>(req: Request) -> T fails { Answered }
+  pub fn Request.method(req: Request) -> Method
+  pub fn Request.param(req: Request, idx: u64) -> Option<str>
+  pub fn Request.path(req: Request) -> [u8] from { req }
+  pub fn Request.query(req: Request) -> [u8] from { req }
+  pub fn Request.query_span(req: Request) -> std.bytes.Span
+  pub fn Request.route_id(req: Request) -> u32
+  pub fn Request.route_pattern(req: Request) -> Option<view str> from { req }
+  pub fn Request.wire(req: Request) -> WireRequest
+  pub fn call(method: Method, target: str, headers: str = "", body: str = "") -> Response needs { App }
+  pub fn compile_app() -> Router needs { App } fails { RouteConflict }
+  pub fn dispatch(router: Router, mut req: Request) -> Response needs { App }
+  pub fn unmatched_response(req: Request) -> Option<Response>
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/app/derive_api.blood:
+  impl Eq for http.ApiBindKind
+  pub fn derive_api(s: std.meta.Schema) -> std.meta.DerivePlan
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/app/derive_query.blood:
+  impl Eq for http.ParamError
+  impl Eq for http.QueryError
+  pub enum ParamError
+  pub fn ParamError.describe(err: ParamError) -> str
+  pub trait ParamValue
+  pub struct ParamValue.Attrs
+  impl ParamValue for bool
+  impl ParamValue for i16
+  impl ParamValue for i32
+  impl ParamValue for i64
+  impl ParamValue for i8
+  impl ParamValue for str
+  impl ParamValue for u16
+  impl ParamValue for u32
+  impl ParamValue for u64
+  impl ParamValue for u8
+  pub trait Query
+  pub struct Query.Attrs
+  pub enum QueryError
+  pub fn QueryError.describe(err: QueryError) -> str
+  impl Show for http.ParamError
+  impl Show for http.QueryError
+  impl Status for http.ParamError
+  impl Status for http.QueryError
+  pub fn derive_param_value(s: std.meta.Schema) -> std.meta.DerivePlan
+  pub fn derive_query(s: std.meta.Schema) -> std.meta.DerivePlan
+  pub fn format_param<T: ParamValue>(value: T) -> str
+  pub fn format_query<Q: Query>(value: Q) -> str
+  pub fn http.internal.decode_param_raw(raw: str) -> str fails { ParamError }
+  pub fn http.internal.param_write_lit(mut out: str, lit: str)
+  pub fn http.internal.param_write_val<T: ParamValue>(value: T, mut out: str)
+  pub fn http.internal.query_decode_opt<T: ParamValue>(pairs: [(str, str)], key: str, last_wins: bool) -> Option<T> fails { QueryError }
+  pub fn http.internal.query_decode_req<T: ParamValue>(pairs: [(str, str)], key: str, last_wins: bool) -> T fails { QueryError }
+  pub fn http.internal.query_decode_vec<T: ParamValue>(pairs: [(str, str)], key: str) -> Vec<T> fails { QueryError }
+  pub fn http.internal.query_has_key(pairs: [(str, str)], key: str) -> bool
+  pub fn http.internal.query_write_opt<T: ParamValue>(key: str, value: Option<T>, mut out: str, mut has_any: bool)
+  pub fn http.internal.query_write_req<T: ParamValue>(key: str, value: T, mut out: str, mut has_any: bool)
+  pub fn http.internal.query_write_vec<T: ParamValue>(key: str, values: Vec<T>, mut out: str, mut has_any: bool)
+  pub fn parse_query<Q: Query>(raw: str) -> Q fails { QueryError }
+  pub fn parse_query_pairs(raw: str) -> Vec<(str, str)> fails { QueryError }
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/app/error_response.blood:
+  impl Eq for http.ErrorEnvelope
+  pub struct ErrorEnvelope
+  pub trait IntoResponse
+  impl IntoResponse for http.Answered
+  impl IntoResponse for http.Response
+  impl std.Json for http.ErrorEnvelope
+  pub fn Response.error_json(status: u16, code: str, message: str) -> Response
+  pub fn Response.into_json_error(move a: Response) -> Response
+  pub fn Response.status_json(status: u16) -> Response
+  pub fn Response.status_json_of<E: Status>(err: E) -> Response
+  pub fn Response.wrong_method_json(allow: str) -> Response
+  impl Show for http.ErrorEnvelope
+  pub fn status_error_code(status: u16) -> str
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/app/host_router.blood:
+  impl Eq for http.HostConflict
+  impl std.Eq for http.HostMatch
+  impl Eq for http.HostSelect
+  impl std.Eq for http.HostTargetMatch
+  impl Eq for http.Ipv6HostKey
+  impl Hash for http.Ipv6HostKey
+  pub enum HostConflict
+  pub enum HostMatch
+  pub struct HostRouter
+  pub fn HostRouter.has_default(h: HostRouter) -> bool
+  pub fn HostRouter.len(h: HostRouter) -> u64
+  pub fn HostRouter.match_bytes( h: HostRouter, sni: Option<[u8]>, host: [u8], method: Method, path: [u8], mut spans: [ParamSpan; 16], ) -> HostMatch from { h }
+  pub fn HostRouter.match_target_bytes( h: HostRouter, sni: Option<[u8]>, host: [u8], method: Method, target: [u8], mut spans: [ParamSpan; 16], ) -> HostTargetMatch from { h }
+  pub fn HostRouter.router(h: HostRouter, index: u32) -> Option<view Router> from { h }
+  pub fn HostRouter.select_host(h: HostRouter, sni: Option<[u8]>, host: [u8]) -> HostSelect
+  pub fn HostRouter.select_sni(h: HostRouter, sni: [u8]) -> HostSelect
+  pub struct HostRouterBuilder
+  pub fn HostRouterBuilder.add_host( mut b: HostRouterBuilder, pattern: str, move router: Router, ) -> u32 fails { HostConflict }
+  pub fn HostRouterBuilder.compile(move b: HostRouterBuilder) -> HostRouter
+  pub fn HostRouterBuilder.len(b: HostRouterBuilder) -> u64
+  pub fn HostRouterBuilder.new() -> HostRouterBuilder
+  pub fn HostRouterBuilder.set_default(mut b: HostRouterBuilder, move router: Router) -> u32 fails { HostConflict }
+  pub enum HostSelect
+  pub enum HostTargetMatch
+  pub const NO_HOST: u32
+  impl Show for http.HostConflict
+  impl std.Show for http.HostMatch
+  impl Show for http.HostSelect
+  impl std.Show for http.HostTargetMatch
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/app/middleware.blood:
+  pub fn At.apply_cors<R>(r: At<R>, mut response: Response, config: CorsConfig)
+  pub fn At.cors_preflight<R>(r: At<R>, config: CorsConfig) -> Option<Response>
+  pub fn ClientResponse.retry_after_secs(r: ClientResponse) -> Option<u64>
+  pub struct CorsConfig
+  pub fn OpenedResponse.retry_after_secs(r: OpenedResponse) -> Option<u64>
+  pub fn Reply.retry_after_secs(r: Reply) -> Option<u64>
+  pub fn Request.apply_cors(req: Request, mut response: Response, config: CorsConfig)
+  pub fn Request.cors_preflight(req: Request, config: CorsConfig) -> Option<Response>
+  pub fn api_key_header(req: WireRequest, rx: [u8], header_name: str) -> Option<str>
+  pub fn apply_cors(req: WireRequest, rx: [u8], mut ans: Response, config: CorsConfig)
+  pub fn bearer_token(req: WireRequest, rx: [u8]) -> Option<str>
+  pub fn cors_preflight(req: WireRequest, rx: [u8], config: CorsConfig) -> Option<Response>
+  pub fn request_header(req: WireRequest, rx: [u8], name: str) -> Option<str>
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/app/problem.blood:
+  impl std.Default for http.ProblemDetails
+  impl std.Default for http.ProblemPolicy
+  impl Eq for http.ProblemDetails
+  impl Eq for http.ProblemPolicy
+  impl IntoResponse for http.ProblemDetails
+  impl std.Json for http.ProblemDetails
+  pub const PROBLEM_BLANK_TYPE: str
+  pub const PROBLEM_MEDIA_TYPE: str
+  pub trait Problem
+  pub struct ProblemDetails
+  pub fn ProblemDetails.effective_type(p: ProblemDetails) -> str
+  pub fn ProblemDetails.from_status(status: u16) -> ProblemDetails
+  pub enum ProblemPolicy
+  pub fn ProblemPolicy.apply(policy: ProblemPolicy, move details: ProblemDetails) -> Response
+  pub fn ProblemPolicy.development() -> ProblemPolicy
+  pub fn ProblemPolicy.exposes_details(policy: ProblemPolicy) -> bool
+  pub fn ProblemPolicy.internal(policy: ProblemPolicy, detail: str) -> Response
+  pub fn ProblemPolicy.production() -> ProblemPolicy
+  pub fn ProblemPolicy.status(policy: ProblemPolicy, status: u16, detail: str) -> Response
+  impl Problem for http.ProblemDetails
+  pub fn Response.problem<E: Problem>(move err: E) -> Response
+  pub fn Response.problem_json<T: std.Json>(status: u16, value: T) -> Response
+  pub fn Response.status_problem(status: u16) -> Response
+  pub fn Response.status_problem_of<E: Status>(err: E) -> Response
+  impl Show for http.ProblemDetails
+  impl Show for http.ProblemPolicy
+  pub fn problem(status: u16, detail: str) -> Response
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/app/route.blood:
+  pub trait Route
+  pub struct RouteAttrs
+  pub struct http.derive.Spec
+  pub fn http.derive.from_name(name: str) -> http.derive.Spec fails { std.meta.Refused }
+  pub fn http.derive.method_named(text: str) -> Option<Method>
+  pub fn http.derive.name_of(method: Method, path: str) -> Option<str>
+  pub fn http.derive.names_segment(path: str, name: str) -> bool
+  pub fn http.derive.spec_of(s: std.meta.Schema, name: str, sig: std.meta.FnSig) -> http.derive.Spec fails { std.meta.Refused }
+  pub fn derive_route(s: std.meta.Schema) -> std.meta.DerivePlan
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/app/router.blood:
+  pub enum BodyPlan
+  pub fn BodyPlan.effective_max_body(plan: BodyPlan, fallback: Option<u64>) -> Option<u64>
+  impl Eq for http.BodyPlan
+  impl std.Eq for http.MatchResult
+  impl Eq for http.ParamEncoding
+  impl Eq for http.ParamSpan
+  impl Eq for http.PolicySummary
+  impl Eq for http.RouteConflict
+  impl Eq for http.RouteKind
+  impl Eq for http.RoutePolicy
+  impl std.Eq for http.TargetMatch
+  pub enum MatchResult
+  pub const NO_ROUTE: u32
+  pub enum ParamEncoding
+  pub struct ParamSpan
+  pub struct PolicySummary
+  pub fn PolicySummary.effective_max_body(summary: PolicySummary) -> Option<u64>
+  pub enum RouteConflict
+  pub enum RouteKind
+  pub struct RoutePolicy
+  pub fn RoutePolicy.effective_max_body(policy: RoutePolicy) -> Option<u64>
+  pub struct Router
+  pub fn Router.compile(routes: [Endpoint]) -> Router fails { RouteConflict }
+  pub fn Router.len(r: Router) -> u64
+  pub fn Router.match_bytes( r: Router, method: Method, path: [u8], mut spans: [ParamSpan; 16], ) -> MatchResult from { r }
+  pub fn Router.match_target_bytes( r: Router, method: Method, target: [u8], mut spans: [ParamSpan; 16], ) -> TargetMatch from { r }
+  pub fn Router.options_allow(r: Router) -> view str from { r }
+  pub fn Router.param_name(r: Router, route_idx: u64, slot: u64) -> str
+  pub fn Router.pattern_slice(r: Router, span: std.bytes.Span) -> Option<view str> from { r }
+  pub fn Router.policy(r: Router, route_id: u32) -> Option<PolicySummary>
+  pub fn Router.resolve(r: Router, method: Method, path: str, query: str, mut hit: Hit) -> Found
+  pub fn Router.route_pattern(r: Router, route_id: u32) -> Option<view str> from { r }
+  pub struct RouterBuilder
+  pub fn RouterBuilder.add( mut b: RouterBuilder, method: Method, pattern: str, id: u32, policy: RoutePolicy = DEFAULT_POLICY, ) fails { RouteConflict }
+  pub fn RouterBuilder.add_prefixed( mut b: RouterBuilder, prefix: str, method: Method, pattern: str, id: u32, policy: RoutePolicy = DEFAULT_POLICY, ) fails { RouteConflict }
+  pub fn RouterBuilder.add_prefixed_stream( mut b: RouterBuilder, prefix: str, method: Method, pattern: str, id: u32, ) fails { RouteConflict }
+  pub fn RouterBuilder.add_stream(mut b: RouterBuilder, method: Method, pattern: str, id: u32) fails { RouteConflict }
+  pub fn RouterBuilder.add_with_plan( mut b: RouterBuilder, method: Method, pattern: str, id: u32, body_plan: BodyPlan, ) fails { RouteConflict }
+  pub fn RouterBuilder.compile(move b: RouterBuilder) -> Router fails { RouteConflict }
+  pub fn RouterBuilder.current_param_count(b: RouterBuilder) -> u8 fails { RouteConflict }
+  pub fn RouterBuilder.current_prefix(b: RouterBuilder) -> view str from { b }
+  pub fn RouterBuilder.len(b: RouterBuilder) -> u64
+  pub fn RouterBuilder.new() -> RouterBuilder
+  pub fn RouterBuilder.pop_prefix(mut b: RouterBuilder) -> bool
+  pub fn RouterBuilder.push_prefix(mut b: RouterBuilder, prefix: str) fails { RouteConflict }
+  impl Show for http.BodyPlan
+  impl std.Show for http.MatchResult
+  impl Show for http.ParamEncoding
+  impl Show for http.ParamSpan
+  impl Show for http.PolicySummary
+  impl Show for http.RouteConflict
+  impl Show for http.RouteKind
+  impl Show for http.RoutePolicy
+  impl std.Show for http.TargetMatch
+  pub enum TargetMatch
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/app/routes.blood:
+  pub const http.ANY_ADDR: u32
+  pub struct Answered
+  pub enum Body
+  pub fn Body.as_bytes(b: Body) -> [u8]
+  pub fn Body.is_empty(b: Body) -> bool
+  pub fn Body.len(b: Body) -> u64
+  pub enum BodyMode
+  pub struct Endpoint
+  pub fn Endpoint.accepts(route: Endpoint, path: str, mut params: Vec<Param>) -> bool
+  pub fn Endpoint.with_max_body(route: Endpoint, max_body: u64) -> Endpoint
+  pub fn Endpoint.with_status(route: Endpoint, status: u16) -> Endpoint
+  impl std.Eq for http.Body
+  impl Eq for http.BodyMode
+  impl Eq for http.Found
+  impl std.Eq for http.HeaderBuf
+  impl Eq for http.JsonBodyProblem
+  pub enum Found
+  pub struct HeaderBuf
+  pub fn HeaderBuf.as_str(b: HeaderBuf) -> view str from { b }
+  pub fn HeaderBuf.clear(mut b: HeaderBuf)
+  pub fn HeaderBuf.content_type(b: HeaderBuf) -> Option<view str> from { b }
+  pub fn HeaderBuf.count(b: HeaderBuf) -> u64
+  pub fn HeaderBuf.get(b: HeaderBuf, name: str) -> Option<view str> from { b }
+  pub fn HeaderBuf.is_empty(b: HeaderBuf) -> bool
+  pub fn HeaderBuf.new() -> HeaderBuf
+  pub fn HeaderBuf.push(mut b: HeaderBuf, name: str, value: str) -> bool
+  pub fn HeaderBuf.remove(mut b: HeaderBuf, name: str) -> bool
+  pub fn HeaderBuf.set(mut b: HeaderBuf, name: str, value: str) -> bool
+  pub fn HeaderBuf.with_capacity(cap: u64) -> HeaderBuf
+  pub struct Hit
+  pub struct JsonBodyProblem
+  impl std.Json for http.JsonBodyProblem
+  pub const http.LOOPBACK: u32
+  pub linear struct ListenerShards
+  pub fn ListenerShards.borrowed(s: ListenerShards) -> Vec<std.os.BorrowedFd>
+  pub fn ListenerShards.close(move s: ListenerShards) needs { std.sys.Net }
+  pub fn ListenerShards.len(s: ListenerShards) -> u64
+  pub fn ListenerShards.port(s: ListenerShards) -> u16
+  pub struct NoTick
+  pub struct Param
+  pub struct Response
+  pub fn Response.bytes(status: u16, move bytes: Vec<u8>) -> Response
+  pub fn Response.empty(status: u16) -> Response
+  pub fn Response.header(r: Response, name: str) -> Option<str>
+  pub fn Response.json<T: std.Json>(status: u16, value: T) -> Response
+  pub fn Response.no_content() -> Response
+  pub fn Response.ok(move text: str) -> Response
+  pub fn Response.status(status: u16) -> Response
+  pub fn Response.text(status: u16, move text: str) -> Response
+  pub fn Response.with_added_header(move r: Response, name: str, value: str) -> Response
+  pub fn Response.with_content_type(move r: Response, ct: str) -> Response
+  pub fn Response.with_header(move r: Response, name: str, value: str) -> Response
+  pub fn Response.with_headers(move r: Response, move headers: HeaderBuf) -> Response
+  pub fn Response.wrong_method(allow: str) -> Response
+  pub struct ServeOptions
+  impl std.Show for http.Body
+  impl Show for http.BodyMode
+  impl Show for http.Found
+  impl std.Show for http.HeaderBuf
+  impl Show for http.JsonBodyProblem
+  pub struct SignalCycle
+  pub fn SignalCycle.begin(mut c: SignalCycle, mut r: Reactor, mut t: SocketTransport, signals: std.sys.SignalWatcher) -> Now needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError }
+  pub fn SignalCycle.close(c: SignalCycle, mut r: Reactor) needs { std.sys.Poll }
+  pub fn SignalCycle.due(c: SignalCycle, r: Reactor, now_ms: u64) -> Option<u64>
+  pub fn SignalCycle.end(mut c: SignalCycle, mut r: Reactor, mut t: SocketTransport, now: Now, action: TickAction) needs { std.sys.Net, std.sys.Poll }
+  pub fn SignalCycle.open(listener: std.os.Fd, signals: std.sys.SignalWatcher, options: ServeOptions) -> (SignalCycle, Reactor, SocketTransport) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError }
+  pub trait Status
+  impl Status for std.Malformed
+  impl Status for std.NotFound
+  impl Status for std.Overflow
+  impl Status for std.sys.IoError
+  pub trait TickHook
+  impl TickHook for http.NoTick
+  pub fn body_value<T: std.Json>(req: WireRequest, rx: [u8]) -> T fails { Answered }
+  pub fn cookie_str(req: WireRequest, rx: [u8], name: str) -> str fails { Answered }
+  pub fn cookie_str_opt(req: WireRequest, rx: [u8], name: str) -> Option<str>
+  pub fn delete_route(path: str) -> Endpoint
+  pub fn get_route(path: str) -> Endpoint
+  pub fn header_str(req: WireRequest, rx: [u8], name: str) -> str fails { Answered }
+  pub fn header_str_opt(req: WireRequest, rx: [u8], name: str) -> Option<str>
+  pub fn listen(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError }
+  pub fn listen_on(addr: u32, port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError }
+  pub fn listen_reuseport(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError }
+  pub fn listen_reuseport_on(addr: u32, port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError }
+  pub fn listen_shards(addr: u32, port: u16, shards: u64) -> ListenerShards needs { std.sys.Net } fails { std.sys.IoError }
+  pub fn openapi(routes: Vec<Endpoint>) -> str
+  pub fn param_bool(text: str, miss: u16) -> bool fails { Answered }
+  pub fn param_u64(text: str, miss: u16) -> u64 fails { Answered }
+  pub fn patch_route(path: str) -> Endpoint
+  pub fn path_str(hit: Hit, name: str) -> str fails { Answered }
+  pub fn path_u64(hit: Hit, name: str) -> u64 fails { Answered }
+  pub fn post_route(path: str) -> Endpoint
+  pub fn put_route(path: str) -> Endpoint
+  pub fn query_str(hit: Hit, name: str) -> str fails { Answered }
+  pub fn query_str_opt(hit: Hit, name: str) -> Option<str> fails { Answered }
+  pub fn query_u64(hit: Hit, name: str) -> u64 fails { Answered }
+  pub fn resolve(routes: Vec<Endpoint>, method: Method, path: str, query: str, mut hit: Hit) -> Found
+  pub fn route(method: Method, path: str) -> Endpoint
+  pub fn route_summary(method: Method, path: str, summary: str) -> Endpoint
+  pub fn serve_handler<H: Handler + ?Discard>(listener: std.os.Fd, mut handler: H, config: Config, max_conns: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError }
+  pub fn serve_on_signals_handler<H: Handler + ?Discard, T: TickHook + ?Discard>(listener: std.os.Fd, mut handler: H, signals: std.sys.SignalWatcher, options: ServeOptions, mut tick: T) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError }
+  pub fn serve_on_signals_handler_plain<H: Handler + ?Discard>(listener: std.os.Fd, mut handler: H, signals: std.sys.SignalWatcher, options: ServeOptions) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError }
+  pub fn serve_sharded_until<H: Handler + ?Discard>( listeners: [std.os.BorrowedFd], stop: std.sync.Atomic<bool>, idle_poll_ms: u64, make_handler: |u64| -> H from {}, close_handler: |move H| -> () from {}, ) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError }
+  pub fn status_of<E: Status>(e: E) -> u16
+  pub fn write_response(mut tx: std.bytes.Bytes, move a: Response, date: [u8], close: bool, body: BodyMode)
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/app/testkit.blood:
+  impl Eq for http.TestCallError
+  impl Eq for http.TestReq
+  impl Eq for http.TestReqError
+  impl Eq for http.TestRes
+  impl Show for http.TestCallError
+  impl Show for http.TestReq
+  impl Show for http.TestReqError
+  impl Show for http.TestRes
+  pub enum TestCallError
+  pub struct TestReq
+  pub fn TestReq.bearer(move r: TestReq, token: str) -> TestReq
+  pub fn TestReq.body_bytes(move r: TestReq, bytes: [u8]) -> TestReq
+  pub fn TestReq.body_json(move r: TestReq, json: str) -> TestReq
+  pub fn TestReq.body_text(move r: TestReq, text: str) -> TestReq
+  pub fn TestReq.body_view(r: TestReq) -> [u8] from { r }
+  pub fn TestReq.delete(target: str) -> TestReq
+  pub fn TestReq.expect_continue(move r: TestReq) -> TestReq
+  pub fn TestReq.get(target: str) -> TestReq
+  pub fn TestReq.head(target: str) -> TestReq
+  pub fn TestReq.header(move r: TestReq, name: str, value: str) -> TestReq
+  pub fn TestReq.host(move r: TestReq, host: str) -> TestReq
+  pub fn TestReq.host_header(r: TestReq) -> Option<view str> from { r }
+  pub fn TestReq.json<T: std.Json>(move r: TestReq, value: T) -> TestReq
+  pub fn TestReq.new(method: Method, target: str) -> TestReq
+  pub fn TestReq.options(target: str) -> TestReq
+  pub fn TestReq.patch(target: str) -> TestReq
+  pub fn TestReq.post(target: str) -> TestReq
+  pub fn TestReq.put(target: str) -> TestReq
+  pub fn TestReq.req_method(r: TestReq) -> Method
+  pub fn TestReq.req_target(r: TestReq) -> view str from { r }
+  pub fn TestReq.sni(move r: TestReq, sni: str) -> TestReq
+  pub fn TestReq.tls_sni(r: TestReq) -> Option<view str> from { r }
+  pub fn TestReq.to_http1_bytes(r: TestReq) -> Vec<u8> fails { TestReqError }
+  pub enum TestReqError
+  pub struct TestRes
+  pub fn TestRes.body_text(r: TestRes) -> str fails { std.Malformed }
+  pub fn TestRes.content_type(r: TestRes) -> Option<view str> from { r }
+  pub fn TestRes.has_header(r: TestRes, name: str) -> bool
+  pub fn TestRes.header(r: TestRes, name: str) -> Option<view str> from { r }
+  pub fn TestRes.headers_all(r: TestRes, name: str) -> Vec<str>
+  pub fn TestRes.is_ok(r: TestRes) -> bool
+  pub fn TestRes.json<T: std.Json>(r: TestRes) -> T fails { std.Malformed, std.json.Bad }
+  pub fn call_gated(req: TestReq, config: Config) -> TestRes needs { App, HeadGate }
+  pub fn call_raw(raw_bytes: [u8], config: Config) -> TestRes needs { App }
+  pub fn call_req(req: TestReq, config: Config = Config {}) -> TestRes needs { App }
+  pub fn call_stream(req: TestReq, config: Config) -> TestRes needs { StreamApp }
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/app/with.blood:
+  pub struct With<T>
+  pub fn With.apply_headers(headers: ClientHeaders, move res: Response) -> Response fails { InvalidHeader }
+  pub fn With.created<T>(move body: T) -> With<T>
+  pub fn With.from_client_bytes(move resp: ClientResponse) -> With<Vec<u8>>
+  pub fn With.from_client_json<T: std.Json>(move resp: ClientResponse) -> With<T> fails { ClientError }
+  pub fn With.from_client_text(move resp: ClientResponse) -> With<str> fails { ClientError }
+  pub fn With.header<T>(w: With<T>, name: str) -> Option<str>
+  pub fn With.into_body<T>(move w: With<T>) -> T
+  pub fn With.into_parts<T>(move w: With<T>) -> (u16, ClientHeaders, T) fails { InvalidHeader }
+  pub fn With.into_response_bytes(move w: With<Vec<u8>>) -> Response fails { InvalidHeader }
+  pub fn With.into_response_empty<T>(move w: With<T>) -> Response fails { InvalidHeader }
+  pub fn With.into_response_json<T: std.Json>(move w: With<T>) -> Response fails { InvalidHeader }
+  pub fn With.into_response_text(move w: With<str>) -> Response fails { InvalidHeader }
+  pub fn With.new<T>(status: u16, move body: T) -> With<T>
+  pub fn With.ok<T>(move body: T) -> With<T>
+  pub fn With.with_added_header<T>(move w: With<T>, name: str, value: str) -> With<T>
+  pub fn With.with_added_header_bytes<T>(move w: With<T>, name: str, value: [u8]) -> With<T>
+  pub fn With.with_header<T>(move w: With<T>, name: str, value: str) -> With<T>
+  pub fn With.with_header_bytes<T>(move w: With<T>, name: str, value: [u8]) -> With<T>
+  pub fn With.with_status<T>(move w: With<T>, status: u16) -> With<T>
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/client/call.blood:
+  pub service Call
+  pub layer http.Call.FromClient: Call needs { Client }
+  pub layer http.Call.Loopback: Call needs { App }
+  pub fn Call.close_body_quiet(move handle: BodyHandle) needs { Call }
+  pub fn Call.execute(req: ClientRequest) -> ClientResponse needs { Call } fails { ClientError }
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/client/client.blood:
+  pub struct http.BadReply
+  pub struct http.BadUrl
+  pub enum http.BodyFraming
+  pub struct http.BodyTooLarge
+  impl std.Eq for http.BodyFraming
+  impl std.Eq for http.NoTls
+  impl std.Eq for http.Scheme
+  pub const http.MAX_REPLY_BODY: u64
+  pub const http.MAX_REPLY_HEAD: u64
+  pub const http.MAX_REPLY_HEADERS: u64
+  pub struct http.NoTls
+  pub struct http.Reply
+  pub struct http.ReplyHead
+  pub struct http.ReplyHeadSpan
+  pub enum http.Scheme
+  impl std.Show for http.BodyFraming
+  impl std.Show for http.NoTls
+  impl std.Show for http.Scheme
+  pub struct http.Url
+  pub fn http.body_text(r: http.Reply) -> str fails { std.Malformed }
+  pub fn http.default_port(s: Scheme) -> u16
+  pub fn http.format_request_head(method: http.Method, u: http.Url, accept: str, headers: str, body_len: u64, keep_alive: bool) -> str fails { http.BadUrl }
+  pub fn http.parse_reply(rx: [u8], head_only: bool) -> http.Reply fails { http.BadReply, http.BodyTooLarge }
+  pub fn http.parse_reply_bounded(rx: [u8], head_only: bool, max_body: u64) -> http.Reply fails { http.BadReply, http.BodyTooLarge }
+  pub fn http.parse_reply_head(rx: [u8], head_only: bool) -> http.ReplyHead fails { http.BadReply }
+  pub fn http.parse_reply_head_span(rx: [u8], head_only: bool) -> http.ReplyHeadSpan fails { http.BadReply }
+  pub fn http.parse_url(url: str) -> http.Url fails { http.BadUrl }
+  pub fn http.reply_header(r: http.Reply, name: str) -> str fails { std.NotFound }
+  pub fn http.request_text(method: http.Method, u: http.Url, headers: str, body: str) -> str fails { http.BadUrl, http.NoTls }
+  pub fn http.request_text_accept(method: http.Method, u: http.Url, accept: str, headers: str, body: str) -> str fails { http.BadUrl, http.NoTls }
+  pub fn http.request_text_tls(method: http.Method, u: http.Url, headers: str, body: str) -> str fails { http.BadUrl }
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/client/cookie_jar.blood:
+  pub const COOKIE_DEFAULT_MAX_BYTES: u64
+  pub const COOKIE_DEFAULT_MAX_COOKIES: u64
+  pub const COOKIE_DEFAULT_MAX_PER_DOMAIN: u64
+  pub struct CookieJar
+  pub fn CookieJar.clear(mut jar: CookieJar)
+  pub fn CookieJar.cookie_header( jar: CookieJar, host: str, path: str, is_https: bool, now_secs: i64, ) -> Option<str>
+  pub fn CookieJar.is_empty(jar: CookieJar) -> bool
+  pub fn CookieJar.len(jar: CookieJar) -> u64
+  pub fn CookieJar.limits(jar: CookieJar) -> CookieJarLimits
+  pub fn CookieJar.matching_cookies( jar: CookieJar, host: str, path: str, is_https: bool, now_secs: i64, ) -> Vec<StoredCookie>
+  pub fn CookieJar.new(limits: CookieJarLimits = CookieJarLimits {}) -> CookieJar needs { std.sys.Random } fails { std.sys.IoError }
+  pub fn CookieJar.prune_expired(mut jar: CookieJar, now_secs: i64)
+  pub fn CookieJar.store_set_cookie( mut jar: CookieJar, host: str, path: str, is_https: bool, header: str, now_secs: i64, ) -> bool
+  pub fn CookieJar.with_key(key: std.crypto.SipKey, limits: CookieJarLimits = CookieJarLimits {}) -> CookieJar
+  pub struct CookieJarLimits
+  pub fn CookieJarLimits.default() -> CookieJarLimits
+  impl std.Eq for http.CookieJar
+  impl Eq for http.CookieJarLimits
+  impl Eq for http.DomainBucket
+  impl Eq for http.StoredCookie
+  impl Show for http.CookieJarLimits
+  impl Show for http.StoredCookie
+  pub struct StoredCookie
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/client/decompress.blood:
+  pub layer http.Client.Decompress(max_bytes: u64): Client needs { Client }
+  pub layer http.Client.DecompressWith(config: DecompressConfig): Client needs { Client }
+  pub struct ContentEncodings
+  pub fn ContentEncodings.all() -> ContentEncodings
+  pub fn ContentEncodings.gzip_only() -> ContentEncodings
+  pub struct DecompressConfig
+  impl std.Eq for http.ContentCoding
+  impl std.Eq for http.ContentEncodings
+  impl std.Eq for http.DecompressConfig
+  impl std.Eq for http.ParsedCoding
+  impl std.Show for http.ContentEncodings
+  impl std.Show for http.DecompressConfig
+  pub fn decode_content( encoding: str, data: [u8], max_bytes: u64, max_zstd_window: u64 = DECOMPRESS_DEFAULT_MAX_ZSTD_WINDOW, ) -> Vec<u8> fails { ResponseError }
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/client/error.blood:
+  pub enum ClientError
+  pub fn ClientError.describe(err: ClientError) -> str
+  pub fn ClientError.is_retryable(err: ClientError) -> bool
+  pub fn ClientError.status(err: ClientError) -> Option<u16>
+  impl std.Eq for http.ClientError
+  impl std.Eq for http.RequestError
+  impl std.Eq for http.ResponseError
+  impl std.Eq for http.TimeoutPhase
+  impl std.Eq for http.TlsErrorKind
+  pub fn Method.is_idempotent(m: Method) -> bool
+  pub enum RequestError
+  pub enum ResponseError
+  impl std.Show for http.ClientError
+  impl std.Show for http.RequestError
+  impl std.Show for http.ResponseError
+  impl std.Show for http.TimeoutPhase
+  impl std.Show for http.TlsErrorKind
+  pub enum TimeoutPhase
+  pub enum TlsErrorKind
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/client/headers.blood:
+  pub struct ClientHeader
+  pub struct ClientHeaders
+  pub fn ClientHeaders.append(mut h: ClientHeaders, name: str, value: str) fails { InvalidHeader }
+  pub fn ClientHeaders.append_bytes(mut h: ClientHeaders, name: str, value: [u8]) fails { InvalidHeader }
+  pub fn ClientHeaders.contains(h: ClientHeaders, name: str) -> bool
+  pub fn ClientHeaders.entries(h: ClientHeaders) -> [ClientHeader]
+  pub fn ClientHeaders.get(h: ClientHeaders, name: str) -> Option<str>
+  pub fn ClientHeaders.get_all(h: ClientHeaders, name: str) -> Vec<str>
+  pub fn ClientHeaders.get_bytes(h: ClientHeaders, name: str) -> Option<[u8]> from { h }
+  pub fn ClientHeaders.is_empty(h: ClientHeaders) -> bool
+  pub fn ClientHeaders.len(h: ClientHeaders) -> u64
+  pub fn ClientHeaders.new() -> ClientHeaders
+  pub fn ClientHeaders.remove(mut h: ClientHeaders, name: str)
+  pub fn ClientHeaders.set(mut h: ClientHeaders, name: str, value: str) fails { InvalidHeader }
+  pub fn ClientHeaders.set_bytes(mut h: ClientHeaders, name: str, value: [u8]) fails { InvalidHeader }
+  impl std.Eq for http.ClientHeader
+  impl std.Eq for http.ClientHeaders
+  impl std.Eq for http.InvalidHeader
+  pub enum InvalidHeader
+  impl std.Show for http.InvalidHeader
+  impl Status for http.InvalidHeader
+  pub fn is_valid_header(name: str, value: str) -> bool
+  pub fn is_valid_header_bytes(name: str, value: [u8]) -> bool
+  pub fn validate_header_name(name: str) fails { InvalidHeader }
+  pub fn validate_header_value(name: str, value: [u8]) fails { InvalidHeader }
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/client/layers.blood:
+  pub layer http.Client.BaseUrl(move base: str): Client needs { Client }
+  pub layer http.Client.Bearer(move token: str): Client needs { Client }
+  pub layer http.Client.Cookies( jar: std.sync.Shared<std.sync.Mutex<CookieJar>>, ): Client needs { Client, std.sys.Clock }
+  pub layer http.Client.DefaultHeader(move name: str, move value: str): Client needs { Client }
+  pub layer http.Client.Redirects(config: RedirectConfig): Client needs { Client }
+  pub layer http.Client.Retry(move config: RetryConfig): Client needs { Client, std.sys.Clock }
+  impl std.Eq for http.RedirectBodyKey
+  impl std.Hash for http.RedirectBodyKey
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/client/live.blood:
+  pub const CLIENT_FETCH_NO_TIMEOUT_MS: u64
+  pub bundle http.Client.Host
+  pub layer http.Client.Live: Client needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks }
+  pub layer ClientFetch(config: ClientFetchConfig): Client, ClientFetchCtrl needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+  pub struct ClientFetchConfig
+  pub fn ClientFetchConfig.default() -> ClientFetchConfig
+  pub fn ClientFetchConfig.with_allow_http(config: ClientFetchConfig, allow_http: bool) -> ClientFetchConfig
+  pub service ClientFetchCtrl
+  impl std.Eq for http.ClientFetchConfig
+  impl std.Show for http.ClientFetchConfig
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/client/redirect.blood:
+  impl std.Eq for http.RedirectConfig
+  pub struct RedirectConfig
+  impl std.Show for http.RedirectConfig
+  pub fn execute_with_redirects( req: ClientRequest, config: RedirectConfig, ) -> ClientResponse needs { http.Client } fails { ClientError }
+  pub fn execute_with_retry_and_redirects( req: ClientRequest, move retry_config: RetryConfig, redirect_config: RedirectConfig, ) -> ClientResponse needs { http.Client, std.sys.Clock } fails { ClientError }
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/client/request.blood:
+  pub const CLIENT_DEFAULT_MAX_RESPONSE_BYTES: u64
+  pub enum ClientBody
+  pub fn ClientBody.default_content_type(b: ClientBody) -> Option<str>
+  pub fn ClientBody.is_empty(b: ClientBody) -> bool
+  pub fn ClientBody.len(b: ClientBody) -> u64
+  pub struct ClientRequest
+  pub fn ClientRequest.delete(url: str) -> ClientRequest
+  pub fn ClientRequest.get(url: str) -> ClientRequest
+  pub fn ClientRequest.head(url: str) -> ClientRequest
+  pub fn ClientRequest.new(method: Method, url: str) -> ClientRequest
+  pub fn ClientRequest.patch(url: str) -> ClientRequest
+  pub fn ClientRequest.post(url: str) -> ClientRequest
+  pub fn ClientRequest.put(url: str) -> ClientRequest
+  pub fn ClientRequest.with_added_header(move r: ClientRequest, name: str, value: str) -> ClientRequest fails { InvalidHeader }
+  pub fn ClientRequest.with_bearer(move r: ClientRequest, token: str) -> ClientRequest fails { InvalidHeader }
+  pub fn ClientRequest.with_bytes_body(move r: ClientRequest, move data: Vec<u8>) -> ClientRequest
+  pub fn ClientRequest.with_header(move r: ClientRequest, name: str, value: str) -> ClientRequest fails { InvalidHeader }
+  pub fn ClientRequest.with_json<T: std.Json>(move r: ClientRequest, value: T) -> ClientRequest
+  pub fn ClientRequest.with_json_body(move r: ClientRequest, data: str) -> ClientRequest
+  pub fn ClientRequest.with_max_response_bytes(move r: ClientRequest, max_response_bytes: u64) -> ClientRequest
+  pub fn ClientRequest.with_options(move r: ClientRequest, options: RequestOptions) -> ClientRequest fails { InvalidHeader }
+  pub fn ClientRequest.with_text_body(move r: ClientRequest, data: str) -> ClientRequest
+  pub fn ClientRequest.with_timeout(move r: ClientRequest, timeout: ClientTimeout) -> ClientRequest
+  pub struct ClientResponse
+  pub fn ClientResponse.bytes(r: ClientResponse) -> [u8]
+  pub fn ClientResponse.filter_status_ok(move r: ClientResponse) -> ClientResponse fails { ClientError }
+  pub fn ClientResponse.header(r: ClientResponse, name: str) -> Option<str>
+  pub fn ClientResponse.is_ok(r: ClientResponse) -> bool
+  pub fn ClientResponse.json<T: std.Json>(r: ClientResponse) -> T fails { ClientError }
+  pub fn ClientResponse.text(r: ClientResponse) -> str fails { ClientError }
+  pub struct ClientTimeout
+  pub fn ClientTimeout.default() -> ClientTimeout
+  pub fn ClientTimeout.streaming() -> ClientTimeout
+  impl std.Eq for http.ClientBody
+  impl std.Eq for http.ClientRequest
+  impl std.Eq for http.ClientResponse
+  impl std.Eq for http.ClientTimeout
+  impl std.Eq for http.RequestOptions
+  pub struct RequestOptions
+  impl std.Show for http.ClientTimeout
+  pub fn http.internal.zeroize_client_headers(mut h: ClientHeaders)
+  pub fn http.internal.zeroize_client_request(mut r: ClientRequest)
+  pub fn http.internal.zeroize_client_response(mut r: ClientResponse)
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/client/retry.blood:
+  pub struct BackoffOptions
+  impl std.Eq for http.BackoffOptions
+  pub struct RetryConfig
+  pub fn RetryConfig.backoff(options: BackoffOptions) -> RetryConfig
+  impl std.Show for http.BackoffOptions
+  pub fn execute_with_retry( req: ClientRequest, move config: RetryConfig, ) -> ClientResponse needs { http.Client, std.sys.Clock } fails { ClientError }
+  pub fn is_idempotent_method(m: Method) -> bool
+  pub fn is_retryable_error(err: ClientError) -> bool
+  pub fn is_retryable_status(status: u16) -> bool
+  pub fn parse_retry_after_secs(raw: str) -> Option<u64>
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/client/retry_math.blood:
+  impl std.Eq for http.RetryPolicy
+  pub struct RetryPolicy
+  pub fn RetryPolicy.default() -> RetryPolicy
+  impl std.Show for http.RetryPolicy
+  pub fn redirect_next_request( status: u16, origin_scheme: Scheme, origin_host: str, origin_port: u16, location: str, move req: ClientRequest, ) -> Option<ClientRequest> fails { ClientError }
+  pub fn retry_delay_ms( policy: RetryPolicy, attempt: u32, jitter_unit_u64: u64, retry_after_ms_opt: Option<u64>, ) -> Option<u64>
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/client/service.blood:
+  pub struct BatchBodyBudget
+  pub linear struct BodyHandle
+  pub fn BodyHandle.close(move h: BodyHandle) needs { Client } fails { ClientError }
+  pub fn BodyHandle.close_quiet(move h: BodyHandle) needs { Client }
+  pub fn BodyHandle.mint(cap: BodyMintCap, slot: u32, gen: u32) -> BodyHandle
+  pub fn BodyHandle.parts(cap: BodyMintCap, h: BodyHandle) -> Option<(u32, u32)>
+  pub fn BodyHandle.unpack(cap: BodyMintCap, move h: BodyHandle) -> Option<(u32, u32)>
+  pub struct BodyMintCap
+  pub fn BodyMintCap.id(cap: BodyMintCap) -> u64
+  pub const CLIENT_DEFAULT_BATCH_CONNS_PER_HOST: u64
+  pub const CLIENT_DEFAULT_BATCH_MAX_IN_FLIGHT: u64
+  pub const CLIENT_DEFAULT_BATCH_MAX_TOTAL_BYTES: u64
+  pub const CLIENT_READ_CHUNK_BYTES: u64
+  pub shareable service Client
+  pub fn Client.close_body_quiet(move handle: BodyHandle) needs { Client }
+  pub fn Client.delete(url: str, options: RequestOptions = RequestOptions {}) -> ClientResponse needs { Client } fails { ClientError }
+  pub fn Client.execute(req: ClientRequest) -> ClientResponse needs { Client } fails { ClientError }
+  pub fn Client.get(url: str, options: RequestOptions = RequestOptions {}) -> ClientResponse needs { Client } fails { ClientError }
+  pub fn Client.head(url: str, options: RequestOptions = RequestOptions {}) -> ClientResponse needs { Client } fails { ClientError }
+  pub fn Client.patch(url: str, move body: ClientBody, options: RequestOptions = RequestOptions {}) -> ClientResponse needs { Client } fails { ClientError }
+  pub fn Client.post(url: str, move body: ClientBody, options: RequestOptions = RequestOptions {}) -> ClientResponse needs { Client } fails { ClientError }
+  pub fn Client.put(url: str, move body: ClientBody, options: RequestOptions = RequestOptions {}) -> ClientResponse needs { Client } fails { ClientError }
+  pub struct ClientBodyChunk
+  impl std.Eq for http.BodyMintCap
+  impl std.Eq for http.ClientBodyChunk
+  pub linear struct OpenedResponse
+  pub fn OpenedResponse.close(move r: OpenedResponse) needs { Client } fails { ClientError }
+  pub fn OpenedResponse.close_quiet(move r: OpenedResponse) needs { Client }
+  pub fn OpenedResponse.header(r: OpenedResponse, name: str) -> Option<str>
+  pub fn OpenedResponse.into_parts(move r: OpenedResponse) -> (u16, ClientHeaders, BodyHandle)
+  pub fn OpenedResponse.is_ok(r: OpenedResponse) -> bool
+  pub fn OpenedResponse.new(status: u16, move headers: ClientHeaders, move body: BodyHandle) -> OpenedResponse
+  pub fn client_batch_append( req: ClientRequest, status: u16, headers: ClientHeaders, others: u64, mut out: Vec<u8>, data: [u8], ) fails { ClientError }
+  pub fn client_batch_budget(req: ClientRequest, have: u64, others: u64) -> BatchBodyBudget
+  pub fn client_batch_next_read(budget: BatchBodyBudget) -> u64
+  pub fn invalid_body_handle_error(method: Method, url: str, detail: str) -> ClientError
+  pub fn next_client_issuer() -> BodyMintCap
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/client/stub.blood:
+  pub layer http.Client.Stub(move config: ClientStubConfig): Client, ClientStubCtrl
+  pub struct ClientStubConfig
+  pub fn ClientStubConfig.empty() -> ClientStubConfig
+  pub fn ClientStubConfig.with_chunk_size(move config: ClientStubConfig, chunk_size: u64) -> ClientStubConfig
+  pub fn ClientStubConfig.with_default_reply(move config: ClientStubConfig, move reply: StubReply) -> ClientStubConfig
+  pub fn ClientStubConfig.with_route(move config: ClientStubConfig, move route: StubRoute) -> ClientStubConfig
+  pub shareable service ClientStubCtrl
+  pub fn ClientStubCtrl.on(method: Method, move matcher: StubMatch, status: u16, body: str) needs { ClientStubCtrl }
+  pub fn ClientStubCtrl.on_bytes( method: Method, move matcher: StubMatch, status: u16, move body: Vec<u8>, ) needs { ClientStubCtrl }
+  pub fn ClientStubCtrl.on_delete(path: str, status: u16, body: str) needs { ClientStubCtrl }
+  pub fn ClientStubCtrl.on_error(method: Method, move matcher: StubMatch, move kind: RequestError) needs { ClientStubCtrl }
+  pub fn ClientStubCtrl.on_get(path: str, status: u16, body: str) needs { ClientStubCtrl }
+  pub fn ClientStubCtrl.on_head(path: str, status: u16) needs { ClientStubCtrl }
+  pub fn ClientStubCtrl.on_json<T: std.Json>(method: Method, path: str, status: u16, value: T) needs { ClientStubCtrl }
+  pub fn ClientStubCtrl.on_patch(path: str, status: u16, body: str) needs { ClientStubCtrl }
+  pub fn ClientStubCtrl.on_post(path: str, status: u16, body: str) needs { ClientStubCtrl }
+  pub fn ClientStubCtrl.on_put(path: str, status: u16, body: str) needs { ClientStubCtrl }
+  impl std.Eq for http.ClientStubConfig
+  impl std.Eq for http.StubMatch
+  impl std.Eq for http.StubReply
+  impl std.Eq for http.StubRoute
+  pub enum StubMatch
+  pub enum StubReply
+  pub struct StubRoute
+  pub fn StubRoute.any(move matcher: StubMatch, move reply: StubReply) -> StubRoute
+  pub fn StubRoute.err(method: Method, move matcher: StubMatch, move kind: RequestError) -> StubRoute
+  pub fn StubRoute.ok( method: Method, move matcher: StubMatch, status: u16, move headers: ClientHeaders, move body: Vec<u8>, ) -> StubRoute
+  pub fn StubRoute.text(method: Method, move matcher: StubMatch, status: u16, body: str) -> StubRoute
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/client/ws_client.blood:
+  impl std.Eq for http.WsClientConfig
+  impl std.Eq for http.WsClose
+  impl std.Eq for http.WsClosed
+  impl std.Eq for http.WsConnState
+  impl std.Eq for http.WsDataKind
+  impl std.Eq for http.WsDialConfig
+  impl std.Eq for http.WsError
+  impl std.Eq for http.WsEvent
+  impl std.Eq for http.WsMessage
+  impl std.Eq for http.WsPhase
+  impl std.Show for http.WsClientConfig
+  impl std.Show for http.WsClose
+  impl std.Show for http.WsClosed
+  impl std.Show for http.WsConnState
+  impl std.Show for http.WsDataKind
+  impl std.Show for http.WsDialConfig
+  impl std.Show for http.WsError
+  impl std.Show for http.WsEvent
+  impl std.Show for http.WsMessage
+  impl std.Show for http.WsPhase
+  impl std.Show for http.WsConnError
+  pub const WS_CLOSE_GOING_AWAY: u16
+  pub const WS_CLOSE_INTERNAL_ERROR: u16
+  pub const WS_CLOSE_INVALID_PAYLOAD: u16
+  pub const WS_CLOSE_MESSAGE_TOO_BIG: u16
+  pub const WS_CLOSE_NORMAL: u16
+  pub const WS_CLOSE_POLICY_VIOLATION: u16
+  pub const WS_CLOSE_PROTOCOL_ERROR: u16
+  pub const WS_CLOSE_UNSUPPORTED_DATA: u16
+  pub struct http.WsClient
+  pub fn WsClient.close(mut c: WsClient, close: WsClose, mask: [u8; 4]) fails { WsError }
+  pub fn WsClient.close_into( mut c: WsClient, close: WsClose, mask: [u8; 4], mut scratch: std.bytes.Bytes, ) fails { WsError }
+  pub fn WsClient.closed() -> WsClient
+  pub fn WsClient.connect( host: str, target: str, nonce: [u8; 16], extra_headers: [(str, str)], protocol: Option<str>, config: WsClientConfig, ) -> WsClient fails { WsError }
+  pub fn WsClient.connect_into( host: str, target: str, nonce: [u8; 16], extra_headers: [(str, str)], protocol: Option<str>, config: WsClientConfig, mut scratch: std.bytes.Bytes, ) -> WsClient fails { WsError }
+  pub fn WsClient.consume_tx(mut c: WsClient, n: u64)
+  pub fn WsClient.encode_next_reply(mut c: WsClient, mask: [u8; 4]) -> bool
+  pub fn WsClient.has_pending_reply(c: WsClient) -> bool
+  pub fn WsClient.has_tx(c: WsClient) -> bool
+  pub fn WsClient.on_eof(mut c: WsClient, mut events: Vec<WsEvent>)
+  pub fn WsClient.phase(c: WsClient) -> WsPhase
+  pub fn WsClient.push_unsent_tx(mut c: WsClient, tail: [u8])
+  pub fn WsClient.receive( mut c: WsClient, data: [u8], mut events: Vec<WsEvent>, ) fails { WsError }
+  pub fn WsClient.send_binary(mut c: WsClient, data: [u8], mask: [u8; 4]) fails { WsError }
+  pub fn WsClient.send_ping(mut c: WsClient, data: [u8], mask: [u8; 4]) fails { WsError }
+  pub fn WsClient.send_pong(mut c: WsClient, data: [u8], mask: [u8; 4]) fails { WsError }
+  pub fn WsClient.send_text(mut c: WsClient, text: str, mask: [u8; 4]) fails { WsError }
+  pub fn WsClient.send_text_into( c: WsClient, text: str, mask: [u8; 4], mut scratch: std.bytes.Bytes, ) fails { WsError }
+  pub fn WsClient.tx_view(c: WsClient) -> [u8] from { c }
+  pub struct http.WsClientConfig
+  pub enum http.WsClose
+  pub fn WsClose.is_valid_send_code(code: u16) -> bool
+  pub fn WsClose.normal() -> WsClose
+  pub fn WsClose.try_new(code: u16, reason: str) -> WsClose fails { WsError }
+  pub enum http.WsClosed
+  pub struct http.WsConn
+  pub fn WsConn.abort(move c: WsConn) needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+  pub fn WsConn.close(move c: WsConn, close: WsClose, timeout_ms: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random }
+  pub fn WsConn.connect( url: str, extra_headers: [(str, str)], protocol: Option<str>, config: WsDialConfig, ) -> WsConn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, HostLookup } fails { WsConnError }
+  pub fn WsConn.connect_with_roots( url: str, extra_headers: [(str, str)], protocol: Option<str>, config: WsDialConfig, roots: tls.TrustStore, ) -> WsConn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, HostLookup } fails { WsConnError }
+  pub fn WsConn.from_socket(move sock: Socket, move client: WsClient, deadline: u64) -> WsConn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError }
+  pub fn WsConn.is_tls(c: WsConn) -> bool
+  pub fn WsConn.next_event(mut c: WsConn, deadline: u64) -> Option<WsEvent> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError }
+  pub fn WsConn.phase(c: WsConn) -> WsPhase
+  pub fn WsConn.protocol_cloned(c: WsConn) -> Option<str>
+  pub fn WsConn.send_binary(mut c: WsConn, data: [u8], deadline: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError }
+  pub fn WsConn.send_ping(mut c: WsConn, data: [u8], deadline: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError }
+  pub fn WsConn.send_pong(mut c: WsConn, data: [u8], deadline: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError }
+  pub fn WsConn.send_text(mut c: WsConn, text: str, deadline: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError }
+  pub enum http.WsConnError
+  pub struct http.WsDialConfig
+  pub enum http.WsError
+  pub enum http.WsEvent
+  pub enum http.WsMessage
+  pub enum http.WsPhase
+  pub fn http.ws_parse_url(url: str) -> http.Url fails { WsError }
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/date.blood:
+  pub fn http.parse_date(s: str) -> Option<std.time.Timestamp>
+  pub fn http.parse_date_at(s: str, now: std.time.Timestamp) -> Option<std.time.Timestamp>
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/encode.blood:
+  pub fn encode_chunk(mut out: std.bytes.Bytes, data: [u8])
+  pub fn encode_final_chunk(mut out: std.bytes.Bytes)
+  pub fn format_sse_event( event: Option<str>, id: Option<str>, data: str, retry_ms: Option<u64>, ) -> str
+  pub fn write_sse_event( mut out: std.bytes.Bytes, event: Option<str>, id: Option<str>, data: str, retry_ms: Option<u64>, )
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/form.blood:
+  pub struct Cookie
+  pub fn http.Cookie.format(name: view str, value: view str, attrs: http.CookieOptions) -> Option<str>
+  pub fn http.Cookie.get(header: view str, name: view str) -> Option<str>
+  pub fn http.Cookie.sign(secret: [u8], payload: view str) -> str
+  pub fn http.Cookie.verify(secret: [u8], signed: view str) -> Option<str>
+  pub struct http.CookieOptions
+  impl std.Eq for http.Cookie
+  impl std.Eq for http.Form
+  impl std.Eq for http.SameSite
+  pub struct Form
+  pub fn http.Form.get_cloned(pairs: [(str, str)], key: str) -> Option<str>
+  pub fn http.Form.get_view(pairs: [(str, str)], key: str) -> Option<view str>
+  pub fn http.Form.parse(body: view str) -> Vec<(str, str)>
+  pub enum http.SameSite
+  impl std.Show for http.Cookie
+  impl std.Show for http.Form
+  impl std.Show for http.SameSite
+  pub fn http.internal.cookie_value_first_invalid(s: view str) -> Option<u64>
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/h1/chunked.blood:
+  pub struct ChunkedDecoder
+  pub fn ChunkedDecoder.feed(mut d: ChunkedDecoder, src: [u8], mut out: std.bytes.Bytes) -> u64 fails { BadReply }
+  pub fn ChunkedDecoder.feed_bounded(mut d: ChunkedDecoder, src: [u8], mut out: std.bytes.Bytes, max_body: u64) -> u64 fails { BadReply, BodyTooLarge }
+  pub fn ChunkedDecoder.feed_bounded_line( mut d: ChunkedDecoder, src: [u8], mut out: std.bytes.Bytes, max_body: u64, mut line_off: u64, ) -> u64 fails { BadReply, BodyTooLarge }
+  pub fn ChunkedDecoder.feed_in_place( mut d: ChunkedDecoder, mut rx: std.bytes.Bytes, body_at: u64, mut out_len: u64, max_body: u64, max_wire: u64, ) -> u64 fails { BadReply, BodyTooLarge }
+  pub fn ChunkedDecoder.finish(d: ChunkedDecoder) fails { BadReply }
+  pub fn ChunkedDecoder.in_size_line(d: ChunkedDecoder) -> bool
+  pub fn ChunkedDecoder.is_done(d: ChunkedDecoder) -> bool
+  pub fn ChunkedDecoder.new() -> ChunkedDecoder
+  impl Eq for http.ChunkExt
+  impl Eq for http.ChunkPhase
+  impl Show for http.ChunkExt
+  impl Show for http.ChunkPhase
+  pub fn http.is_forbidden_trailer(name: [u8]) -> bool
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/h1/conn.blood:
+  pub enum BodyBegin
+  pub enum BodyChunk
+  pub struct Config
+  pub struct Conn
+  pub fn Conn.begin_body_stream(mut c: Conn, config: Config, head: RequestHead, head_end: u64, now_ms: u64) -> BodyBegin
+  pub fn Conn.close_after_write(mut c: Conn)
+  pub fn Conn.enter_upgraded(mut c: Conn)
+  pub fn Conn.feed_raw(mut c: Conn, bytes: [u8])
+  pub fn Conn.head_checked(c: Conn) -> bool
+  pub fn Conn.hung_up(mut c: Conn)
+  pub fn Conn.is_upgraded(c: Conn) -> bool
+  pub fn Conn.limits(c: Conn) -> http.ConnLimits
+  pub fn Conn.open(config: Config, now_ms: u64) -> Conn
+  pub fn Conn.owed(c: Conn) -> bool
+  pub fn Conn.phase(c: Conn) -> Phase
+  pub fn Conn.read_raw(mut c: Conn, mut out: std.bytes.Bytes, max: u64) -> u64
+  pub fn Conn.set_phase(mut c: Conn, phase: Phase)
+  pub fn Conn.take_body_chunk(mut c: Conn, config: Config, mut out: std.bytes.Bytes, now_ms: u64) -> BodyChunk
+  pub fn Conn.take_upgraded_buffered(mut c: Conn) -> std.bytes.Bytes
+  pub fn Conn.with_limits(move c: Conn, limits: http.ConnLimits) -> Conn
+  pub fn Conn.write_raw(mut c: Conn, bytes: [u8])
+  impl std.Eq for http.BodyBegin
+  impl std.Eq for http.BodyChunk
+  impl Eq for http.Interest
+  impl Eq for http.Phase
+  pub trait Handler
+  pub enum Interest
+  pub struct Now
+  pub const PIPE_CAP: u64
+  pub enum Phase
+  pub fn Phase.deadline(p: Phase) -> Option<u64>
+  pub fn Phase.interest(p: Phase) -> Interest
+  impl std.Show for http.BodyBegin
+  impl std.Show for http.BodyChunk
+  impl Show for http.Interest
+  impl Show for http.Phase
+  pub fn interest(c: Conn) -> Interest
+  pub fn received_with<H: Handler + ?Discard>(mut c: Conn, mut h: H, config: Config, now: Now)
+  pub fn received_with_closing<H: Handler + ?Discard>(mut c: Conn, mut h: H, config: Config, now: Now)
+  pub fn tick(mut c: Conn, config: Config, now: Now)
+  pub fn write_bytes_response(mut tx: std.bytes.Bytes, status: u16, content_type: str, body: [u8], date: [u8], close: bool)
+  pub fn wrote(mut c: Conn, n: u64, config: Config, now_ms: u64) requires c.sent + n <= c.tx.len()
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/h1/egress_reactor.blood:
+  pub layer http.Client.Reactor(config: ClientReactorConfig): Client, ClientReactorCtrl needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks }
+  pub service ClientReactorCtrl
+  impl std.Eq for http.WaitId
+  impl std.Eq for http.WaitKind
+  impl std.Eq for http.WaitTrack
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/h1/fetch.blood:
+  pub layer http.DnsLookup: http.HostLookup needs { std.sys.Dns }
+  impl std.Eq for http.UpstreamTarget
+  pub const http.FETCH_MAX_BYTES: u64
+  pub enum http.FetchError
+  pub shareable service http.HostLookup
+  pub enum http.Ip
+  pub layer http.LiteralLookup: http.HostLookup
+  pub struct http.Reader
+  pub fn http.Reader.can_keep_alive(r: http.Reader) -> bool
+  pub fn http.Reader.consumed(r: http.Reader) -> u64
+  pub fn http.Reader.new(max_body: u64, head_only: bool) -> http.Reader
+  pub fn http.Reader.open_ended(r: http.Reader) -> bool
+  pub fn http.Reader.process(mut r: http.Reader) -> () fails { http.FetchError }
+  pub fn http.Reader.reply(r: http.Reader) -> http.Reply fails { http.FetchError }
+  pub fn http.Reader.whole(r: http.Reader) -> bool
+  impl std.Show for http.UpstreamTarget
+  impl std.Show for http.FetchError
+  pub enum http.UpstreamTarget
+  pub fn http.internal.io_kind_is_peer_closed(kind: std.sys.IoKind) -> bool
+  pub fn http.is_private(s: str) -> bool
+  pub fn http.is_redirect(status: u16) -> bool
+  pub fn http.origin(u: http.Url) -> str
+  pub fn http.parse_ip(s: str) -> Option<http.Ip>
+  pub fn http.parse_upstream_target(spec: str) -> http.UpstreamTarget fails { http.FetchError }
+  pub fn http.redirects_to_get(status: u16, m: http.Method) -> bool
+  pub fn http.resolve_location(base: http.Url, loc: str) -> http.Url fails { http.FetchError }
+  pub fn http.same_origin(a: http.Url, b: http.Url) -> bool
+  pub fn http.url_text(u: http.Url) -> str
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/h1/outbound_reactor.blood:
+  pub const CLIENT_REACTOR_DEFAULT_IDLE_MS: u64
+  pub const CLIENT_REACTOR_DEFAULT_IDLE_PER_HOST: u64
+  pub const CLIENT_REACTOR_DEFAULT_IDLE_TOTAL: u64
+  pub const CLIENT_REACTOR_MAX_READ_CHUNK: u64
+  pub const CLIENT_REACTOR_READ_CHUNK: u64
+  pub const CLIENT_REACTOR_RX_POOL_CAP: u64
+  pub struct ClientReactorConfig
+  pub fn ClientReactorConfig.default() -> ClientReactorConfig
+  pub fn ClientReactorConfig.prepare_request( config: ClientReactorConfig, move req: ClientRequest, move roots: Option<tls.TrustStore>, raw_addrs: Vec<str>, ) -> PreparedOpen fails { ClientError }
+  pub fn ClientReactorConfig.prepare_request_shared( config: ClientReactorConfig, move req: ClientRequest, move roots: Option<std.sync.Shared<tls.TrustStore>>, raw_addrs: Vec<str>, ) -> PreparedOpen fails { ClientError }
+  pub fn ClientReactorConfig.resolve_request( config: ClientReactorConfig, move req: ClientRequest, move roots: Option<tls.TrustStore>, ) -> PreparedOpen needs { http.HostLookup } fails { ClientError }
+  pub fn ClientReactorConfig.with_allow_http(config: ClientReactorConfig, allow_http: bool) -> ClientReactorConfig
+  pub fn ClientReactorConfig.with_allow_private_ips(config: ClientReactorConfig, allow_private_ips: bool) -> ClientReactorConfig
+  pub fn ClientReactorConfig.with_idle_pool_timeout_ms(config: ClientReactorConfig, ms: u64) -> ClientReactorConfig
+  pub fn ClientReactorConfig.with_max_conns_per_host(config: ClientReactorConfig, n: u64) -> ClientReactorConfig
+  pub fn ClientReactorConfig.with_max_head_bytes(config: ClientReactorConfig, n: u64) -> ClientReactorConfig
+  pub fn ClientReactorConfig.with_max_idle_per_host(config: ClientReactorConfig, n: u64) -> ClientReactorConfig
+  pub fn ClientReactorConfig.with_max_idle_total(config: ClientReactorConfig, n: u64) -> ClientReactorConfig
+  pub fn ClientReactorConfig.with_max_stream_body_bytes(config: ClientReactorConfig, cap: Option<u64>) -> ClientReactorConfig
+  pub fn ClientReactorConfig.with_read_chunk_bytes(config: ClientReactorConfig, n: u64) -> ClientReactorConfig
+  pub struct ClientReactorCore
+  pub fn ClientReactorCore.active_count(c: ClientReactorCore) -> u64
+  pub fn ClientReactorCore.cancel_all(mut c: ClientReactorCore, now_ns: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random }
+  pub fn ClientReactorCore.closing_count(c: ClientReactorCore) -> u64
+  pub fn ClientReactorCore.config(c: ClientReactorCore) -> ClientReactorConfig
+  pub fn ClientReactorCore.dials(c: ClientReactorCore) -> u64
+  pub fn ClientReactorCore.dispatch_ready(mut c: ClientReactorCore, now_ns: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random }
+  pub fn ClientReactorCore.has_events(c: ClientReactorCore) -> bool
+  pub fn ClientReactorCore.idle_count(c: ClientReactorCore) -> u64
+  pub fn ClientReactorCore.issuer_id(c: ClientReactorCore) -> u64
+  pub fn ClientReactorCore.next_deadline_ns(c: ClientReactorCore) -> Option<u64>
+  pub fn ClientReactorCore.open(config: ClientReactorConfig) -> ClientReactorCore needs { std.sys.Poll } fails { std.sys.IoError }
+  pub fn ClientReactorCore.open_body_count(c: ClientReactorCore) -> u64
+  pub fn ClientReactorCore.poll_once(mut c: ClientReactorCore, timeout_ns: Option<u64>) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError }
+  pub fn ClientReactorCore.queued_count(c: ClientReactorCore) -> u64
+  pub fn ClientReactorCore.reuses(c: ClientReactorCore) -> u64
+  pub fn ClientReactorCore.shutdown(move c: ClientReactorCore) needs { std.sys.Net, std.sys.Poll }
+  pub fn ClientReactorCore.slot_rx_cap(c: ClientReactorCore, slot: u32) -> u64
+  pub fn ClientReactorCore.slot_watched(c: ClientReactorCore, slot: u32) -> std.sys.Interest
+  pub fn ClientReactorCore.submit_cancel( mut c: ClientReactorCore, ticket: ReactorTicket, now_ns: u64, ) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random }
+  pub fn ClientReactorCore.submit_close( mut c: ClientReactorCore, move handle: BodyHandle, abort: bool, now_ns: u64, ) -> Result<(ReactorTicket, bool), ClientError> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random }
+  pub fn ClientReactorCore.submit_open( mut c: ClientReactorCore, move prep: PreparedOpen, now_ns: u64, ) -> ReactorTicket needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random }
+  pub fn ClientReactorCore.submit_read( mut c: ClientReactorCore, handle: BodyHandle, max_bytes: u64, now_ns: u64, ) -> Result<(), ClientError> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random }
+  pub fn ClientReactorCore.take_events(mut c: ClientReactorCore) -> Vec<ReactorEvent>
+  pub fn ClientReactorCore.wait_poll(mut c: ClientReactorCore, timeout_ns: Option<u64>) -> u64 needs { std.sys.Poll, std.sys.Clock } fails { std.sys.IoError }
+  pub fn ClientReactorCore.waker(mut c: ClientReactorCore, token: std.sys.Token) -> std.sys.Waker fails { std.sys.IoError }
+  impl std.Eq for http.ClientReactorConfig
+  impl std.Eq for http.ReactorTicket
+  impl std.Eq for http.SlotDeadline
+  pub struct PreparedOpen
+  pub fn PreparedOpen.zeroize(move prep: PreparedOpen)
+  pub enum ReactorEvent
+  pub struct ReactorTicket
+  impl std.Show for http.ClientReactorConfig
+  impl std.Show for http.ReactorTicket
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/h1/outbound_reactor_pool.blood:
+  pub fn ClientReactorCore.close_idle(mut c: ClientReactorCore, now_ns: u64) needs { std.sys.Net, std.sys.Poll }
+  pub fn ClientReactorCore.prune_idle(mut c: ClientReactorCore, now_ns: u64) needs { std.sys.Net, std.sys.Poll }
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/h1/response.blood:
+  pub linear struct ChunkWriter
+  pub fn ChunkWriter.abort(move w: ChunkWriter)
+  pub fn ChunkWriter.finish(move w: ChunkWriter, mut tx: std.bytes.Bytes, trailers: str) -> bool
+  pub fn ChunkWriter.write(w: ChunkWriter, mut tx: std.bytes.Bytes, bytes: [u8])
+  pub fn ChunkWriter.write_str(w: ChunkWriter, mut tx: std.bytes.Bytes, text: str)
+  pub struct http.DateCache
+  pub fn http.DateCache.header(mut cache: http.DateCache, t: std.time.Timestamp) -> [u8; 37]
+  pub fn http.DateCache.new() -> http.DateCache
+  pub fn http.DateCache.now(mut cache: http.DateCache) -> http.Now needs { std.sys.Clock }
+  impl Eq for http.ConnHeader
+  impl Handler for http.PreparedReply
+  pub struct PreparedReply
+  pub fn PreparedReply.new(status: u16, content_type: str, move body: std.bytes.Bytes) -> PreparedReply
+  pub fn PreparedReply.write(mut r: PreparedReply, mut tx: std.bytes.Bytes, date: [u8], close: bool, mode: BodyMode)
+  pub linear struct http.ResponseBody
+  pub fn ResponseBody.finish(move r: ResponseBody, mut tx: std.bytes.Bytes)
+  pub linear struct http.ResponseWriter
+  pub fn ResponseWriter.begin_body(move r: ResponseWriter, mut tx: std.bytes.Bytes) -> ResponseBody
+  pub fn ResponseWriter.begin_body_sized(move r: ResponseWriter, mut tx: std.bytes.Bytes, body_len: u64) -> ResponseBody
+  pub fn ResponseWriter.begin_chunks(move r: ResponseWriter, mut tx: std.bytes.Bytes) -> ChunkWriter
+  pub fn ResponseWriter.chunked( move r: ResponseWriter, mut tx: std.bytes.Bytes, body: |ChunkWriter, mut std.bytes.Bytes| -> () fails E, ) fails E
+  pub fn ResponseWriter.finish_headers(move r: ResponseWriter, mut tx: std.bytes.Bytes)
+  pub fn ResponseWriter.header(r: ResponseWriter, mut tx: std.bytes.Bytes, name: str, value: str) -> bool
+  pub fn ResponseWriter.header_lines(r: ResponseWriter, mut tx: std.bytes.Bytes, lines: str)
+  pub fn ResponseWriter.sse(move r: ResponseWriter, mut tx: std.bytes.Bytes) -> SseWriter
+  pub fn ResponseWriter.write_json<T: std.Json>(move r: ResponseWriter, mut tx: std.bytes.Bytes, value: T)
+  pub fn http.begin_body(mut tx: std.bytes.Bytes, move r: http.ResponseWriter) -> http.ResponseBody
+  pub fn http.begin_body_sized(mut tx: std.bytes.Bytes, move r: http.ResponseWriter, body_len: u64) -> http.ResponseBody
+  pub fn begin_chunked_request(mut tx: std.bytes.Bytes, method: Method, url: Url, headers: str, keep_alive: bool) -> ChunkWriter fails { BadUrl }
+  pub fn begin_chunks(mut tx: std.bytes.Bytes, move response: ResponseWriter) -> ChunkWriter
+  pub fn http.begin_response(mut tx: std.bytes.Bytes, status: u16, date: [u8]) -> http.ResponseWriter
+  pub fn http.begin_response_minor(mut tx: std.bytes.Bytes, status: u16, date: [u8], minor: u8) -> http.ResponseWriter
+  pub fn http.date_header(t: std.time.Timestamp) -> [u8; 37]
+  pub fn http.end_response(mut tx: std.bytes.Bytes, move r: http.ResponseBody)
+  pub fn finish_chunks(mut tx: std.bytes.Bytes, move w: ChunkWriter, trailers: str) -> bool
+  pub fn http.finish_headers(mut tx: std.bytes.Bytes, move r: http.ResponseWriter)
+  pub fn http.push_header(mut tx: std.bytes.Bytes, r: http.ResponseWriter, name: str, value: str) -> bool
+  pub fn http.push_header_lines(mut tx: std.bytes.Bytes, r: http.ResponseWriter, lines: str)
+  pub fn http.reason(status: u16) -> str
+  pub fn http.status_line(status: u16) -> str
+  pub fn with_chunks( mut tx: std.bytes.Bytes, move response: ResponseWriter, body: |ChunkWriter, mut std.bytes.Bytes| -> () fails E, ) fails E
+  pub fn write_chunk(mut tx: std.bytes.Bytes, w: ChunkWriter, bytes: [u8])
+  pub fn write_json_response<T: std.Json>( mut tx: std.bytes.Bytes, status: u16, headers: str, value: T, date: [u8], close: bool, mode: BodyMode, )
+  pub fn http.write_upgrade_response(mut tx: std.bytes.Bytes, protocol: str, extra_headers: str, date: [u8]) -> bool
+  pub fn http.write_websocket_upgrade(mut tx: std.bytes.Bytes, client_key: str, extra_headers: str, date: [u8]) -> bool
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/h1/socket.blood:
+  pub struct H1Server
+  pub fn H1Server.close(move peer: H1Server) needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+  pub fn H1Server.serve<H: Handler + ?Discard>(move peer: H1Server, mut h: H, config: Config) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError }
+  pub enum Negotiated
+  pub struct Socket
+  pub fn Socket.alpn(s: Socket) -> Option<str>
+  pub fn Socket.buffered(s: Socket) -> u64
+  pub fn Socket.close(move s: Socket) needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+  pub fn Socket.close_before(move s: Socket, until: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+  pub fn Socket.flush(mut s: Socket, deadline: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, tls.Error }
+  pub fn Socket.from_fd(move fd: std.os.Fd) -> Socket needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError }
+  pub fn Socket.from_tls(move stream: tls.io.Stream) -> Socket needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError }
+  pub fn Socket.handshake(move hs: tls.io.Handshake, deadline: u64) -> Socket needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, tls.Error }
+  pub fn Socket.is_tls(s: Socket) -> bool
+  pub fn Socket.read(mut s: Socket, mut dst: std.bytes.Bytes, max_bytes: u64, deadline: u64) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, tls.Error }
+  pub fn Socket.read_line(mut s: Socket, max_bytes: u64, deadline: u64) -> Option<Vec<u8>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, tls.Error, std.io.TooLong }
+  pub fn Socket.read_line_str(mut s: Socket, max_bytes: u64, deadline: u64) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, tls.Error, std.io.TooLong, std.Malformed }
+  pub fn Socket.write_all(mut s: Socket, data: [u8], deadline: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, tls.Error }
+  pub fn accept_tls(move fd: std.os.Fd, server: tls.TlsServer, config: H2Config, deadline: u64) -> Negotiated needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { FetchError }
+  impl Eq for http.poll.Wait
+  pub const http.poll.MAX_SLICE_NS: u64
+  impl Show for http.poll.Wait
+  pub enum http.poll.Wait
+  pub fn http.poll.timeout_until(deadline_ns: Option<u64>, max_slice_ns: Option<u64>) -> Option<Option<u64>> needs { std.sys.Clock }
+  pub fn http.poll.wait_once( mut poll: std.sys.Poller, mut events: Vec<std.sys.PollEvent>, timeout_ns: Option<u64>, ) -> u64 needs { std.sys.Poll } fails { std.sys.IoError }
+  pub fn http.poll.wait_until( mut poll: std.sys.Poller, mut events: Vec<std.sys.PollEvent>, deadline_ns: Option<u64>, max_slice_ns: Option<u64> = .None, ) -> http.poll.Wait needs { std.sys.Poll, std.sys.Clock } fails { std.sys.IoError }
+  pub fn http.sockaddr_in6_for(os: u8, port: u16, hi: u64, lo: u64) -> std.os.SockAddrIn
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/h1/stream_client.blood:
+  impl std.Eq for http.StreamConfig
+  pub linear struct HttpStream
+  pub fn HttpStream.abort(mut s: HttpStream) needs { http.Tls, std.sys.Net, std.sys.Poll }
+  pub fn HttpStream.bytes_read(s: HttpStream) -> u64
+  pub fn HttpStream.close(move s: HttpStream) needs { http.Tls, std.sys.Net, std.sys.Poll }
+  pub fn HttpStream.for_each_sse(mut s: HttpStream, on_event: |SseEvent| -> bool) needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { ClientError }
+  pub fn HttpStream.for_each_sse_with_cancel( mut s: HttpStream, cancel: std.tasks.CancelToken, on_event: |SseEvent| -> bool, ) needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { ClientError }
+  pub fn HttpStream.framing(s: HttpStream) -> BodyFraming
+  pub fn HttpStream.header(s: HttpStream, name: str) -> Option<str>
+  pub fn HttpStream.headers(s: HttpStream) -> ClientHeaders
+  pub fn HttpStream.is_closed(s: HttpStream) -> bool
+  pub fn HttpStream.is_done(s: HttpStream) -> bool
+  pub fn HttpStream.is_ok(s: HttpStream) -> bool
+  pub fn HttpStream.is_redirect(s: HttpStream) -> bool
+  pub fn HttpStream.is_tls(s: HttpStream) -> bool
+  pub fn HttpStream.method(s: HttpStream) -> Method
+  pub fn HttpStream.minor(s: HttpStream) -> u8
+  pub fn HttpStream.next_chunk(mut s: HttpStream) -> Option<Vec<u8>> from {} needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { ClientError }
+  pub fn HttpStream.next_chunk_with_cancel( mut s: HttpStream, cancel: std.tasks.CancelToken, ) -> Option<Vec<u8>> from {} needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { ClientError }
+  pub fn HttpStream.next_sse(mut s: HttpStream, mut parser: SseParser) -> Option<SseEvent> from {} needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { ClientError }
+  pub fn HttpStream.next_sse_with_cancel( mut s: HttpStream, mut parser: SseParser, cancel: std.tasks.CancelToken, ) -> Option<SseEvent> from {} needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { ClientError }
+  pub fn HttpStream.open(req: ClientRequest, config: StreamConfig) -> HttpStream from {} needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { ClientError }
+  pub fn HttpStream.open_fd(move fd: std.os.Fd, req: ClientRequest, config: StreamConfig) -> HttpStream from {} needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { ClientError }
+  pub fn HttpStream.open_fd_with_cancel( move fd: std.os.Fd, req: ClientRequest, config: StreamConfig, cancel: std.tasks.CancelToken, ) -> HttpStream from {} needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { ClientError }
+  pub fn HttpStream.open_tls(move stream: TlsStream, req: ClientRequest, config: StreamConfig) -> HttpStream from {} needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { ClientError }
+  pub fn HttpStream.open_tls_with_cancel( move stream: TlsStream, req: ClientRequest, config: StreamConfig, cancel: std.tasks.CancelToken, ) -> HttpStream from {} needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { ClientError }
+  pub fn HttpStream.open_with_cancel( req: ClientRequest, config: StreamConfig, cancel: std.tasks.CancelToken, ) -> HttpStream from {} needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } fails { ClientError }
+  pub fn HttpStream.raw_headers(s: HttpStream) -> str
+  pub fn HttpStream.read_all_bytes(mut s: HttpStream) -> Vec<u8> from {} needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { ClientError }
+  pub fn HttpStream.read_all_bytes_with_cancel( mut s: HttpStream, cancel: std.tasks.CancelToken, ) -> Vec<u8> from {} needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { ClientError }
+  pub fn HttpStream.read_all_text(mut s: HttpStream) -> str from {} needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { ClientError }
+  pub fn HttpStream.read_all_text_with_cancel( mut s: HttpStream, cancel: std.tasks.CancelToken, ) -> str from {} needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { ClientError }
+  pub fn HttpStream.reply_head(s: HttpStream) -> ReplyHead
+  pub fn HttpStream.status(s: HttpStream) -> u16
+  pub fn HttpStream.url(s: HttpStream) -> str
+  pub const STREAM_MAX_READ_CHUNK_BYTES: u64
+  pub const STREAM_READ_CHUNK_BYTES: u64
+  impl std.Show for http.StreamConfig
+  pub struct StreamConfig
+  pub fn StreamConfig.default() -> StreamConfig
+  pub fn http.get_text(req: ClientRequest, config: StreamConfig) -> str from {} needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { ClientError }
+  pub fn http.get_text_with_cancel( req: ClientRequest, config: StreamConfig, cancel: std.tasks.CancelToken, ) -> str from {} needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } fails { ClientError }
+  pub fn http.stream_request_body( req: ClientRequest, config: StreamConfig, on_chunk: |[u8]| -> bool, ) -> ReplyHead from {} needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { ClientError }
+  pub fn http.stream_request_sse( req: ClientRequest, config: StreamConfig, on_event: |SseEvent| -> bool, ) -> ReplyHead from {} needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { ClientError }
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/h2/fields.blood:
+  impl Eq for http.H2Code
+  impl Eq for http.H2Error
+  pub enum H2Code
+  pub fn H2Code.to_u32(code: H2Code) -> u32
+  pub struct H2Error
+  pub struct H2Message
+  pub fn H2Message.request(method: Method, url: Url) -> H2Message fails { BadUrl }
+  pub fn H2Message.response(status: u16, body: [u8]) -> H2Message
+  impl Show for http.H2Code
+  impl Show for http.H2Error
+  impl Eq for http.h2.GrpcContentType
+  impl Eq for http.h2.GrpcContentTypeMode
+  impl Eq for http.h2.GrpcEncoding
+  pub enum http.h2.GrpcContentType
+  pub enum http.h2.GrpcContentTypeMode
+  pub enum http.h2.GrpcEncoding
+  impl Show for http.h2.GrpcContentType
+  impl Show for http.h2.GrpcContentTypeMode
+  impl Show for http.h2.GrpcEncoding
+  pub fn http.h2.grpc_accepts_gzip(value: [u8]) -> bool
+  pub fn http.h2.grpc_content_type(value: [u8], mode: http.h2.GrpcContentTypeMode) -> http.h2.GrpcContentType
+  pub fn http.h2.grpc_encoding(raw: [u8]) -> http.h2.GrpcEncoding
+  pub fn http.h2.grpc_path_bytes_ok(path: [u8]) -> bool
+  pub fn http.h2.grpc_timeout_ns(raw: [u8]) -> Option<u64>
+  pub fn http.h2.parse_status_bytes(value: [u8]) -> Option<u16>
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/h2/h2.blood:
+  impl Eq for http.H2ContinueState
+  impl Eq for http.H2Flags
+  impl Eq for http.H2FrameKind
+  impl Eq for http.H2Mode
+  impl Eq for http.H2Role
+  impl Eq for http.H2StreamEnd
+  pub struct H2Config
+  pub fn H2Config.streaming() -> H2Config
+  pub struct H2Conn
+  pub fn H2Conn.active(c: H2Conn) -> u64
+  pub fn H2Conn.can_respond_body(c: H2Conn, len: u64) -> bool
+  pub fn H2Conn.cancel(mut c: H2Conn, id: u32, mut out: std.bytes.Bytes)
+  pub fn H2Conn.drain(mut c: H2Conn, mut out: std.bytes.Bytes)
+  pub fn H2Conn.draining(c: H2Conn) -> bool
+  pub fn H2Conn.expects_continue(c: H2Conn, id: u32) -> bool
+  pub fn H2Conn.finish(mut c: H2Conn) fails { H2Error }
+  pub fn H2Conn.frames_received(c: H2Conn) -> u64
+  pub fn H2Conn.has_complete_frame(c: H2Conn, src: [u8], at: u64) -> bool
+  pub fn H2Conn.open(role: H2Role, config: H2Config, mut out: std.bytes.Bytes) -> H2Conn
+  pub fn H2Conn.open_with_key(role: H2Role, config: H2Config, key: std.crypto.SipKey, mut out: std.bytes.Bytes) -> H2Conn
+  pub fn H2Conn.queued_out(c: H2Conn, id: u32) -> u64
+  pub fn H2Conn.reset(mut c: H2Conn, id: u32, code: H2Code, mut out: std.bytes.Bytes)
+  pub fn H2Conn.send_credit(c: H2Conn, id: u32) -> i64
+  pub enum H2Event
+  pub struct H2Flags
+  pub fn H2Flags.ack(f: H2Flags) -> bool
+  pub fn H2Flags.end_headers(f: H2Flags) -> bool
+  pub fn H2Flags.end_stream(f: H2Flags) -> bool
+  pub fn H2Flags.from_u8(bits: u8) -> H2Flags
+  pub fn H2Flags.none() -> H2Flags
+  pub fn H2Flags.padded(f: H2Flags) -> bool
+  pub fn H2Flags.priority(f: H2Flags) -> bool
+  pub fn H2Flags.with_end_headers(f: H2Flags) -> H2Flags
+  pub fn H2Flags.with_end_stream(f: H2Flags) -> H2Flags
+  pub enum H2FrameKind
+  pub fn H2FrameKind.from_u8(b: u8) -> Option<H2FrameKind>
+  pub fn H2FrameKind.to_u8(kind: H2FrameKind) -> u8
+  pub enum H2GrpcEvent
+  pub struct H2GrpcUnary
+  pub enum H2Mode
+  pub enum H2Role
+  pub enum H2StreamEvent
+  pub const H2_CONNECTION_WINDOW: u32
+  pub const H2_MAX_STREAMS_CAP: u32
+  pub const H2_PREFACE: str
+  pub const H2_STREAM_WINDOW: u32
+  impl Show for http.H2FrameKind
+  impl Show for http.H2Mode
+  impl Show for http.H2Role
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/h2/hpack.blood:
+  impl Eq for http.HpackError
+  pub fn H2Conn.grpc_path_cached(c: H2Conn, slot: u32, gen: u64) -> Option<str>
+  pub struct H2Field
+  pub fn H2Field.named(f: H2Field, name: str) -> bool
+  pub fn H2Field.new(name: [u8], value: [u8]) -> H2Field
+  pub struct H2GrpcHead
+  pub const H2_GK_AUTHORITY_BAD: u8
+  pub const H2_GK_AUTHORITY_VALID: u8
+  pub const H2_GK_CONTENT_LENGTH: u8
+  pub const H2_GK_CONTENT_TYPE_BAD: u8
+  pub const H2_GK_CONTENT_TYPE_GRPC: u8
+  pub const H2_GK_CONTENT_TYPE_PROTO: u8
+  pub const H2_GK_GRPC_ACCEPT_ENCODING: u8
+  pub const H2_GK_GRPC_ENCODING: u8
+  pub const H2_GK_GRPC_TIMEOUT: u8
+  pub const H2_GK_METHOD_OTHER: u8
+  pub const H2_GK_METHOD_POST: u8
+  pub const H2_GK_OTHER: u8
+  pub const H2_GK_PATH: u8
+  pub const H2_GK_SCHEME_BAD: u8
+  pub const H2_GK_SCHEME_VALID: u8
+  pub const H2_GK_SKIPPED_TRANSPORT: u8
+  pub const H2_GK_TE_BAD: u8
+  pub const H2_GK_TE_TRAILERS: u8
+  pub const H2_GK_USER_AGENT: u8
+  pub const H2_GRPC_ERR_BAD_PSEUDO: u8
+  pub const H2_GRPC_ERR_H2_ENHANCE_CALM: u8
+  pub const H2_GRPC_ERR_H2_PROTOCOL: u8
+  pub const H2_GRPC_ERR_INTERNAL_DUP_CT: u8
+  pub const H2_GRPC_ERR_INTERNAL_DUP_ENC: u8
+  pub const H2_GRPC_ERR_INVALID_PATH: u8
+  pub const H2_GRPC_ERR_INVALID_TIMEOUT: u8
+  pub const H2_GRPC_ERR_OK: u8
+  pub const H2_GRPC_ERR_UNIMPL_CT: u8
+  pub const H2_GRPC_ERR_UNIMPL_ENC: u8
+  pub const H2_GRPC_ERR_UNIMPL_METHOD: u8
+  pub const H2_MAX_FIELDS: u64
+  pub const H2_MAX_LIST: u64
+  pub struct Hpack
+  pub fn Hpack.credit_stream(mut hp: Hpack)
+  pub fn Hpack.decode(mut hp: Hpack, src: [u8]) -> Vec<H2Field> fails { HpackError }
+  pub fn Hpack.decode_limits(mut hp: Hpack, src: [u8], max_fields: u64, max_list: u64) -> Vec<H2Field> fails { HpackError }
+  pub fn Hpack.new() -> Hpack
+  pub enum HpackError
+  impl Show for http.HpackError
+  pub fn h2_text(fields: Vec<H2Field>, name: str) -> str fails { NotFound, std.Malformed }
+  pub fn hpack_encode_date(value: [u8], mut out: std.bytes.Bytes)
+  pub fn hpack_encode_stateless(fields: Vec<H2Field>, mut out: std.bytes.Bytes)
+  pub fn hpack_huffman_decode(src: [u8], mut out: std.bytes.Bytes) -> u64 fails { HpackError }
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/h2/recv.blood:
+  pub fn H2Conn.receive(mut c: H2Conn, src: [u8], mut at: u64, mut out: std.bytes.Bytes) -> Option<H2Event> fails { H2Error }
+  pub fn H2Conn.receive_grpc(mut c: H2Conn, src: [u8], mut at: u64, mut out: std.bytes.Bytes) -> H2GrpcEvent fails { H2Error }
+  pub fn H2Conn.receive_stream(mut c: H2Conn, src: [u8], mut at: u64, mut out: std.bytes.Bytes) -> Option<H2StreamEvent> fails { H2Error }
+  pub fn H2Conn.try_grpc_unary( mut c: H2Conn, src: [u8], mut at: u64, max_recv: u64, mut out: std.bytes.Bytes, ) -> H2GrpcUnary
+  pub fn H2Conn.try_receive_data_slice(mut c: H2Conn, src: [u8], mut at: u64, mut out: std.bytes.Bytes) -> H2GrpcEvent fails { H2Error }
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/h2/send.blood:
+  pub fn H2Conn.abort_grpc_unary(mut c: H2Conn, id: u32, frame_pos: u64, mut out: std.bytes.Bytes)
+  pub fn H2Conn.begin_grpc_ok_into(mut c: H2Conn, id: u32, mut out: std.bytes.Bytes) -> Option<u64> fails { H2Error }
+  pub fn H2Conn.finish_grpc_ok_into(mut c: H2Conn, id: u32, data_frame_pos: u64, mut out: std.bytes.Bytes) -> bool fails { H2Error }
+  pub fn H2Conn.finish_grpc_unary(mut c: H2Conn, id: u32, frame_pos: u64, mut out: std.bytes.Bytes) -> bool fails { H2Error }
+  pub fn H2Conn.grpc_ok_restore(mut c: H2Conn, save: H2GrpcOkSave)
+  pub fn H2Conn.grpc_ok_save(c: H2Conn) -> H2GrpcOkSave
+  pub fn H2Conn.open_stream(mut c: H2Conn, move headers: Vec<H2Field>, end_stream: bool, mut out: std.bytes.Bytes) -> u32 fails { H2Error }
+  pub fn H2Conn.release_stream_capacity(mut c: H2Conn, id: u32, consumed: u64, mut out: std.bytes.Bytes) fails { H2Error }
+  pub fn H2Conn.release_stream_capacity_lazy(mut c: H2Conn, id: u32, consumed: u64, mut out: std.bytes.Bytes) fails { H2Error }
+  pub fn H2Conn.request(mut c: H2Conn, move message: H2Message, mut out: std.bytes.Bytes) -> u32 fails { H2Error }
+  pub fn H2Conn.respond(mut c: H2Conn, id: u32, move message: H2Message, mut out: std.bytes.Bytes) fails { H2Error }
+  pub fn H2Conn.respond_data(mut c: H2Conn, id: u32, data: [u8], end: bool, mut out: std.bytes.Bytes) fails { H2Error }
+  pub fn H2Conn.respond_head(mut c: H2Conn, id: u32, headers: Vec<H2Field>, end: bool, mut out: std.bytes.Bytes) fails { H2Error }
+  pub fn H2Conn.respond_preencoded_200( mut c: H2Conn, id: u32, preencoded: [u8], base_list_bytes: u64, base_fields: u64, date_value: [u8], data: [u8], end_after_head: bool, mut out: std.bytes.Bytes, ) fails { H2Error }
+  pub fn H2Conn.send_continue(mut c: H2Conn, id: u32, mut out: std.bytes.Bytes) fails { H2Error }
+  pub fn H2Conn.send_data(mut c: H2Conn, id: u32, bytes: [u8], end_stream: bool, mut out: std.bytes.Bytes) fails { H2Error }
+  pub fn H2Conn.send_grpc_data(mut c: H2Conn, id: u32, payload: [u8], mut out: std.bytes.Bytes) -> bool fails { H2Error }
+  pub fn H2Conn.send_grpc_ok(mut c: H2Conn, id: u32, payload: [u8], mut out: std.bytes.Bytes) -> bool fails { H2Error }
+  pub fn H2Conn.send_headers(mut c: H2Conn, id: u32, move headers: Vec<H2Field>, end_stream: bool, mut out: std.bytes.Bytes) fails { H2Error }
+  pub fn H2Conn.send_trailers(mut c: H2Conn, id: u32, move trailers: Vec<H2Field>, mut out: std.bytes.Bytes) fails { H2Error }
+  pub fn H2Conn.stream_pending(c: H2Conn, id: u32) -> u64
+  pub struct H2GrpcOkSave
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/h2/socket.blood:
+  pub struct H2Policy
+  pub enum H2Poll
+  pub struct H2Socket
+  pub fn H2Socket.accept(move fd: std.os.Fd, config: H2Config) -> H2Socket needs { std.sys.Net, std.sys.Poll } fails { FetchError }
+  pub fn H2Socket.active(socket: H2Socket) -> u64
+  pub fn H2Socket.cancel(mut socket: H2Socket, id: u32)
+  pub fn H2Socket.close(move socket: H2Socket) needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+  pub fn H2Socket.connect(url: Url, policy: H2Policy, roots: tls.TrustStore, config: H2Config, deadline: u64) -> H2Socket needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, HostLookup } fails { FetchError }
+  pub fn H2Socket.drain(mut socket: H2Socket)
+  pub fn H2Socket.draining(socket: H2Socket) -> bool
+  pub fn H2Socket.drop_queued_data(mut socket: H2Socket, id: u32)
+  pub fn H2Socket.expects_continue(socket: H2Socket, id: u32) -> bool
+  pub fn H2Socket.flush(mut socket: H2Socket, deadline: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError }
+  pub fn H2Socket.has_stream(socket: H2Socket, id: u32) -> bool
+  pub fn H2Socket.next(mut s: H2Socket, deadline: u64) -> Option<H2Event> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError, H2Error }
+  pub fn H2Socket.next_stream(mut s: H2Socket, deadline: u64) -> Option<H2StreamEvent> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError, H2Error }
+  pub fn H2Socket.open_stream(mut socket: H2Socket, move headers: Vec<H2Field>, end_stream: bool) -> u32 fails { H2Error }
+  pub fn H2Socket.poll_stream(mut s: H2Socket, deadline: u64) -> H2Poll needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError, H2Error }
+  pub fn H2Socket.queued_out(socket: H2Socket, id: u32) -> u64
+  pub fn H2Socket.release_stream_capacity(mut socket: H2Socket, id: u32, consumed: u64) fails { H2Error }
+  pub fn H2Socket.request(mut socket: H2Socket, move message: H2Message) -> u32 fails { H2Error }
+  pub fn H2Socket.reset(mut socket: H2Socket, id: u32, code: H2Code)
+  pub fn H2Socket.respond(mut socket: H2Socket, id: u32, move message: H2Message) fails { H2Error }
+  pub fn H2Socket.send_continue(mut socket: H2Socket, id: u32) fails { H2Error }
+  pub fn H2Socket.send_credit(socket: H2Socket, id: u32) -> i64
+  pub fn H2Socket.send_data(mut socket: H2Socket, id: u32, bytes: [u8], end_stream: bool) fails { H2Error }
+  pub fn H2Socket.send_grpc_ok(mut socket: H2Socket, id: u32, payload: [u8]) -> bool fails { H2Error }
+  pub fn H2Socket.send_headers(mut socket: H2Socket, id: u32, move headers: Vec<H2Field>, end_stream: bool) fails { H2Error }
+  pub fn H2Socket.send_trailers(mut socket: H2Socket, id: u32, move trailers: Vec<H2Field>) fails { H2Error }
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/host_lookup_cached.blood:
+  pub const DEFAULT_HOST_CACHE_MAX_ENTRIES: u64
+  pub const DEFAULT_HOST_CACHE_STALE_NS: u64
+  impl std.Eq for http.HostCacheConfig
+  impl std.Eq for http.RefreshStart
+  pub struct HostCache
+  pub fn HostCache.close(cache: HostCache)
+  pub fn HostCache.new(config: HostCacheConfig) -> HostCache needs { std.sys.Random } fails { std.sys.IoError }
+  pub fn HostCache.prewarm(cache: HostCache, hosts: [str]) -> u64 needs { http.HostLookup, std.sys.Clock } fails { http.FetchError }
+  pub fn HostCache.release(move cache: HostCache)
+  pub fn HostCache.run_refresher(cache: HostCache) needs { http.HostLookup, std.sys.Clock }
+  pub fn HostCache.share(cache: HostCache) -> HostCache
+  pub fn HostCache.with_key(key: std.crypto.SipKey, config: HostCacheConfig) -> HostCache
+  pub struct HostCacheConfig
+  pub layer http.HostLookup.Cached(ttl_ns: u64): http.HostLookup needs { http.HostLookup, std.sys.Clock, std.sys.Random } fails { std.sys.IoError }
+  pub layer http.HostLookup.CachedWithKey(key: std.crypto.SipKey, ttl_ns: u64): http.HostLookup needs { http.HostLookup, std.sys.Clock }
+  pub layer http.HostLookup.FromCache(cache: HostCache): http.HostLookup needs { http.HostLookup, std.sys.Clock }
+  pub fn http.HostLookup.prewarm(hosts: [str]) needs { http.HostLookup } fails { http.FetchError }
+  impl std.Show for http.HostCacheConfig
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/html.blood:
+  pub fn Response.html(status: u16, move body: html.Html) -> Response
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/http.blood:
+  pub struct http.ConnLimits
+  impl std.Eq for http.ConnLimits
+  impl std.Eq for http.Method
+  impl std.Eq for http.Parsed
+  impl std.Eq for http.Rejected
+  impl std.Eq for http.RequestHead
+  impl std.Eq for http.WireRequest
+  pub const http.HDR_ACCEPT_ENCODING: u8
+  pub const http.HDR_ALL: u8
+  pub const http.HDR_IF_MODIFIED_SINCE: u8
+  pub const http.HDR_IF_NONE_MATCH: u8
+  pub const http.HDR_IF_RANGE: u8
+  pub const http.HDR_RANGE: u8
+  pub enum http.HeadStep
+  pub const http.MAX_HEAD: u64
+  pub const http.MAX_HEADERS: u64
+  pub enum http.Method
+  impl std.Name for http.Method
+  pub enum http.Parsed
+  pub struct http.Rejected
+  pub struct http.RequestHead
+  pub fn RequestHead.is_upgrade(head: http.RequestHead) -> bool
+  pub fn RequestHead.upgrade_protocol(head: http.RequestHead, rx: [u8]) -> Option<str>
+  impl std.Show for http.ConnLimits
+  impl std.Show for http.Method
+  impl std.Show for http.Parsed
+  impl std.Show for http.Rejected
+  impl std.Show for http.RequestHead
+  impl std.Show for http.WireRequest
+  impl std.Variants for http.Method
+  pub struct http.WireRequest
+  pub fn WireRequest.wire_len(req: WireRequest) -> u64
+  pub fn http.colon_in(s: str, from: u64, to: u64) -> u64
+  pub fn http.content_length(rx: [u8], from: u64, to: u64) -> u64 fails { std.Malformed, std.Overflow } requires from <= to && to <= rx.len
+  pub fn http.field_value_end(rx: [u8], from: u64, to: u64) -> u64 requires from <= to && to <= rx.len ensures
+  pub fn http.header(rx: [u8], head: http.RequestHead, name: str) -> std.bytes.Span fails { std.NotFound }
+  pub fn http.header_in(rx: [u8], lines: std.bytes.Span, name: str) -> std.bytes.Span fails { std.NotFound }
+  pub fn http.is_field_byte(b: u8) -> bool
+  pub fn http.is_ows(b: u8) -> bool
+  pub fn http.is_tchar(b: u8) -> bool
+  pub fn http.is_upgrade_request(rx: [u8], head: http.RequestHead) -> bool
+  pub fn http.is_valid_host(value: [u8]) -> bool
+  pub fn http.is_valid_userinfo(value: [u8]) -> bool
+  pub fn http.line_end_of(s: [u8], at: u64, limit: u64) -> u64 requires limit <= s.len
+  pub fn http.method_name(m: http.Method) -> str
+  pub fn http.next_head(rx: [u8], mut last_scan: u64, limits: http.ConnLimits = http.ConnLimits {}) -> http.HeadStep
+  pub fn http.next_request(rx: [u8], mut last_scan: u64, max_body: u64) -> http.Parsed
+  pub fn http.next_request_with_limits(rx: [u8], mut last_scan: u64, limits: http.ConnLimits) -> http.Parsed
+  pub fn http.parse_head(rx: [u8], end: u64, limits: http.ConnLimits = http.ConnLimits {}) -> http.RequestHead fails { http.Rejected } requires end <= rx.len
+  pub fn http.parse_method(rx: [u8], line_end: u64, mut after_method: u64) -> http.Method fails { http.Rejected } requires line_end <= rx.len
+  pub fn http.path(rx: [u8], head: http.RequestHead) -> str
+  pub fn http.path_bytes(rx: [u8], head: http.RequestHead) -> [u8] from { rx }
+  pub fn http.query_text(rx: [u8], head: http.RequestHead) -> str
+  pub fn http.scan_head(rx: [u8], mut last_scan: u64) -> u64 fails { std.NotFound } ensures
+  pub fn http.target(rx: [u8], head: http.RequestHead) -> str
+  pub fn http.text(rx: [u8], off: u64, end: u64) -> str fails { std.Malformed }
+  pub fn http.token_end(rx: [u8], from: u64, to: u64) -> u64 requires from <= to && to <= rx.len ensures
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/internal/api.blood:
+  impl Eq for http.internal.ParamMode
+  impl Eq for http.internal.PathMode
+  pub enum ParamMode
+  pub enum PathMode
+  pub fn body_form<Q: http.Query>(req: http.Request) -> Q fails { http.Answered }
+  pub fn body_json<T: std.Json>(req: http.Request) -> T fails { http.Answered }
+  pub fn body_raw_vec(req: http.Request) -> Vec<u8>
+  pub fn client_body_form<Q: http.Query>( move req: http.ClientRequest, value: Q, ) -> http.ClientRequest fails { http.ClientError }
+  pub fn client_body_json<T: std.Json>(move req: http.ClientRequest, value: T) -> http.ClientRequest
+  pub fn client_body_slice( move req: http.ClientRequest, data: [u8], default_content_type: str, ) -> http.ClientRequest fails { http.ClientError }
+  pub fn client_body_vec( move req: http.ClientRequest, data: Vec<u8>, default_content_type: str, ) -> http.ClientRequest fails { http.ClientError }
+  pub fn client_cookie_opt<T: http.ParamValue>( move req: http.ClientRequest, name: str, value: Option<T>, ) -> http.ClientRequest fails { http.ClientError }
+  pub fn client_cookie_req<T: http.ParamValue>( move req: http.ClientRequest, name: str, value: T, ) -> http.ClientRequest fails { http.ClientError }
+  pub fn client_header_opt<T: http.ParamValue>( move req: http.ClientRequest, name: str, value: Option<T>, ) -> http.ClientRequest fails { http.ClientError }
+  pub fn client_header_req<T: http.ParamValue>( move req: http.ClientRequest, name: str, value: T, ) -> http.ClientRequest fails { http.ClientError }
+  pub fn client_mount_base(base: str, mount_path: str) -> str
+  pub fn client_recv_bytes(move resp: http.ClientResponse) -> Vec<u8> fails { http.ClientError }
+  pub fn client_recv_empty(move resp: http.ClientResponse) fails { http.ClientError }
+  pub fn client_recv_json<T: std.Json>(move resp: http.ClientResponse) -> T fails { http.ClientError }
+  pub fn client_recv_text(move resp: http.ClientResponse) -> str fails { http.ClientError }
+  pub fn client_recv_with_bytes(move resp: http.ClientResponse) -> http.With<Vec<u8>> fails { http.ClientError }
+  pub fn client_recv_with_empty(move resp: http.ClientResponse) -> http.With<()> fails { http.ClientError }
+  pub fn client_recv_with_json<T: std.Json>(move resp: http.ClientResponse) -> http.With<T> fails { http.ClientError }
+  pub fn client_recv_with_text(move resp: http.ClientResponse) -> http.With<str> fails { http.ClientError }
+  pub fn client_request( method: http.Method, base: str, path_and_query: str, ) -> http.ClientRequest fails { http.ClientError }
+  pub fn client_send(move req: http.ClientRequest) -> http.ClientResponse needs { http.Call } fails { http.ClientError }
+  pub fn cookie_opt<T: http.ParamValue>(req: http.Request, name: str) -> Option<T> fails { http.Answered }
+  pub fn cookie_req<T: http.ParamValue>(req: http.Request, name: str) -> T fails { http.Answered }
+  pub fn current_param_count(b: http.RouterBuilder) -> u8 fails { http.RouteConflict }
+  pub fn error_response<E: http.Status>(err: E) -> http.Response
+  pub fn header_opt<T: http.ParamValue>(req: http.Request, name: str) -> Option<T> fails { http.Answered }
+  pub fn header_req<T: http.ParamValue>(req: http.Request, name: str) -> T fails { http.Answered }
+  pub fn in_range(id: u32, start: u32, end: u32) -> bool
+  pub fn into_request<R>(move at: http.At<R>) -> http.Request
+  pub fn join_path(prefix: str, pattern: str) -> str
+  pub fn layout_mount<R: http.ApiTable>(base_id: u32, param_offset: u8) -> (R, u32)
+  pub fn make_contract<R: http.ApiTable>(move name: str, move prefix: str, move summary: str) -> http.ApiContract
+  pub fn make_endpoint( move operation: str, method: http.Method, move path: str, status: u16, move summary: str, is_public: bool, max_body: Option<u64>, route_kind: http.RouteKind, body_plan: http.BodyPlan, encoding: http.ParamEncoding, move params: Vec<http.ParamContract>, move response_type: str, move errors: Vec<str>, ) -> http.EndpointContract
+  pub fn make_param( move name: str, move wire_name: str, location: http.ParamIn, move type_name: str, mode: ParamMode, ) -> http.ParamContract
+  pub fn match_offset(id: u32, base_id: u32, leaf_count: u32) -> u32
+  pub fn mount_endpoints<R: http.ApiTable>( outer_prefix: str, mount_path: str, mut out: Vec<http.EndpointContract>, )
+  pub fn new_errors() -> Vec<str>
+  pub fn new_params() -> Vec<http.ParamContract>
+  pub fn opt_u64(present: bool, value: u64) -> Option<u64>
+  pub fn path_param<T: http.ParamValue>( req: http.Request, offset: u8, slot: u64, mode: PathMode, ) -> T from {} fails { http.Answered }
+  pub fn push_endpoint(mut out: Vec<http.EndpointContract>, prefix: str, move ep: http.EndpointContract)
+  pub fn push_error(mut out: Vec<str>, move name: str)
+  pub fn push_param(mut out: Vec<http.ParamContract>, move p: http.ParamContract)
+  pub fn query_opt<T: http.ParamValue>(pairs: [(str, str)], key: str, last_wins: bool) -> Option<T> fails { http.Answered }
+  pub fn query_pairs(req: http.Request) -> Vec<(str, str)> fails { http.Answered }
+  pub fn query_req<T: http.ParamValue>(pairs: [(str, str)], key: str, last_wins: bool) -> T fails { http.Answered }
+  pub fn query_struct<Q: http.Query>(pairs: [(str, str)]) -> Q fails { http.Answered }
+  pub fn query_vec<T: http.ParamValue>(pairs: [(str, str)], key: str) -> Vec<T> fails { http.Answered }
+  pub fn register_leaf( mut b: http.RouterBuilder, method: http.Method, pattern: str, id: u32, route_kind: http.RouteKind, encoding: http.ParamEncoding, max_body: Option<u64>, body_plan: http.BodyPlan, ) -> u32 fails { http.RouteConflict }
+  pub fn register_mount<R: http.ApiTable>( mut b: http.RouterBuilder, prefix: str, base_id: u32, ) -> (R, u32) fails { http.RouteConflict }
+  pub fn req_body_bytes(req: http.Request) -> [u8] from { req }
+  pub fn req_head(req: http.Request) -> http.RequestHead
+  pub fn require_zero_params(b: http.RouterBuilder) fails { http.RouteConflict }
+  pub fn response_bytes(status: u16, move bytes: Vec<u8>) -> http.Response
+  pub fn response_empty(status: u16) -> http.Response
+  pub fn response_json<T: std.Json>(status: u16, value: T) -> http.Response
+  pub fn response_text(status: u16, move text: str) -> http.Response
+  pub fn swap_table<R: http.ApiTable>(mut slot: R) -> R
+  pub fn take_at<R>(mut req: http.Request, move table: R) -> http.At<R>
+  pub fn u32_sat_add(a: u32, b: u32) -> u32
+  pub fn u8_sat_add(a: u8, b: u8) -> u8
+  pub fn unmatched(req: http.Request) -> http.Response
+  pub fn unpack_at<R>(move at: http.At<R>) -> (http.Request, R)
+  pub fn url_append_query(mut out: str, query: str)
+  pub fn url_join(prefix: str, rendered_path: str) -> str
+  pub fn url_join_mount(base: str, rest: str) -> str
+  pub fn url_lit(mut out: str, text: str)
+  pub fn url_new() -> str
+  pub fn url_param<T: http.ParamValue>(mut out: str, value: T)
+  pub fn url_query_struct<Q: http.Query>(value: Q, mut out: str, mut has_any: bool)
+  pub fn url_wildcard<T: http.ParamValue>(mut out: str, value: T)
+  pub fn with_bytes(move w: http.With<Vec<u8>>) -> http.Response
+  pub fn with_empty<T>(move w: http.With<T>) -> http.Response
+  pub fn with_json<T: std.Json>(move w: http.With<T>) -> http.Response
+  pub fn with_text(move w: http.With<str>) -> http.Response
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/server/app_service.blood:
+  pub service ConnHandler
+  pub service HeadGate
+  pub enum HeadVerdict
+  pub fn HeadVerdict.for_head(head: RequestHead) -> HeadVerdict
+  pub fn Reactor.dispatch_handler_service<T: Transport>(mut r: Reactor, mut t: T, now: Now) needs { ConnHandler, std.sys.Poll } fails { std.sys.IoError }
+  pub fn Reactor.dispatch_handler_service_sockets(mut r: Reactor, t: SocketTransport, now: Now) needs { ConnHandler, std.sys.Net, std.sys.Poll } fails { std.sys.IoError }
+  pub fn Reactor.dispatch_service<T: Transport>(mut r: Reactor, mut t: T, router: Router, now: Now) needs { App, std.sys.Poll } fails { std.sys.IoError }
+  pub fn Reactor.dispatch_service_gated<T: Transport>(mut r: Reactor, mut t: T, router: Router, now: Now) needs { App, HeadGate, std.sys.Poll } fails { std.sys.IoError }
+  pub fn Reactor.dispatch_service_gated_sockets(mut r: Reactor, t: SocketTransport, router: Router, now: Now) needs { App, HeadGate, std.sys.Net, std.sys.Poll } fails { std.sys.IoError }
+  pub fn Reactor.dispatch_service_sockets(mut r: Reactor, t: SocketTransport, router: Router, now: Now) needs { App, std.sys.Net, std.sys.Poll } fails { std.sys.IoError }
+  pub fn Reactor.dispatch_stream_service<T: Transport>(mut r: Reactor, mut t: T, router: Router, now: Now) needs { StreamApp, std.sys.Poll } fails { std.sys.IoError }
+  pub fn Reactor.dispatch_stream_service_sockets(mut r: Reactor, t: SocketTransport, router: Router, now: Now) needs { StreamApp, std.sys.Net, std.sys.Poll } fails { std.sys.IoError }
+  pub fn RouterBuilder.add_endpoint( mut b: RouterBuilder, endpoint: Endpoint, id: u32, route_kind: RouteKind = RouteKind.Reply, ) fails { RouteConflict }
+  pub service StreamApp
+  pub fn compile_stream_app() -> Router needs { StreamApp } fails { RouteConflict }
+  pub fn received_handler_service(mut c: Conn, config: Config, now: Now) needs { ConnHandler }
+  pub fn received_handler_service_closing(mut c: Conn, config: Config, now: Now) needs { ConnHandler }
+  pub fn received_service(mut c: Conn, router: Router, config: Config, now: Now) needs { App }
+  pub fn received_service_closing(mut c: Conn, router: Router, config: Config, now: Now) needs { App }
+  pub fn received_service_gated(mut c: Conn, router: Router, config: Config, now: Now) needs { App, HeadGate }
+  pub fn received_service_gated_closing(mut c: Conn, router: Router, config: Config, now: Now) needs { App, HeadGate }
+  pub fn response_service(router: Router, mut req: Request, date: [u8], mut tx: std.bytes.Bytes) -> bool needs { App }
+  pub fn serve(port: u16) needs { App, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, RouteConflict }
+  pub fn serve_on(listener: std.os.Fd, options: ServeOptions, on_tick: |u64| -> TickAction) needs { App, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, RouteConflict }
+  pub fn serve_on_signals( listener: std.os.Fd, signals: std.sys.SignalWatcher, options: ServeOptions, on_tick: |u64| -> TickAction, ) needs { App, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, RouteConflict }
+  pub fn serve_with(port: u16, options: ServeOptions, on_tick: |u64| -> TickAction) needs { App, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, RouteConflict }
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/server/duplex.blood:
+  pub linear struct Duplex
+  pub fn Duplex.alpn(d: Duplex) -> Option<str>
+  pub fn Duplex.buffered_len(d: Duplex) -> u64
+  pub fn Duplex.buffered_view(d: Duplex) -> [u8] from { d }
+  pub fn Duplex.close(move d: Duplex) needs { std.sys.Net }
+  pub fn Duplex.fd(d: Duplex) -> i32
+  pub fn Duplex.flush(move d: Duplex) -> (Duplex, DuplexFlush) needs { std.sys.Net }
+  pub fn Duplex.from_detached(move d: DetachedConn) -> Duplex
+  pub fn Duplex.from_fd(id: ConnId, move fd: std.os.Fd, move buffered: std.bytes.Bytes) -> Duplex
+  pub fn Duplex.from_tls(id: ConnId, move stream: tls.io.Stream, move buffered: std.bytes.Bytes) -> Duplex
+  pub fn Duplex.id(d: Duplex) -> ConnId
+  pub fn Duplex.into_fd(move d: Duplex) -> (std.os.Fd, std.bytes.Bytes)
+  pub fn Duplex.is_tls(d: Duplex) -> bool
+  pub fn Duplex.needs_recv(d: Duplex) -> bool
+  pub fn Duplex.read(move d: Duplex, mut into: std.bytes.Bytes, max_bytes: u64) -> (Duplex, DuplexFlow) needs { std.sys.Net }
+  pub fn Duplex.shutdown_write(move d: Duplex) -> DuplexShutdown needs { std.sys.Net }
+  pub fn Duplex.wants_write(d: Duplex) -> bool
+  pub fn Duplex.write(move d: Duplex, data: [u8]) -> (Duplex, DuplexFlow) needs { std.sys.Net }
+  pub enum DuplexError
+  pub enum DuplexFlow
+  pub enum DuplexFlush
+  pub linear enum DuplexShutdown
+  pub fn DuplexShutdown.close(move s: DuplexShutdown) needs { std.sys.Net }
+  impl std.Eq for http.DuplexError
+  impl std.Eq for http.DuplexFlow
+  impl std.Eq for http.DuplexFlush
+  impl std.Show for http.DuplexError
+  impl std.Show for http.DuplexFlow
+  impl std.Show for http.DuplexFlush
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/server/exchange.blood:
+  pub enum CompletedBody
+  impl std.Eq for http.DrainFlush
+  impl std.Eq for http.DrainState
+  impl std.Eq for http.FlightId
+  impl std.Eq for http.PullStep
+  impl std.Eq for http.ReplyKeep
+  impl std.Eq for http.RequestMeta
+  impl std.Eq for http.StreamEnd
+  pub service Exchange
+  pub layer http.Exchange.FromApp: Exchange needs { App }
+  pub layer http.Exchange.FromAppGated: Exchange needs { App, HeadGate }
+  pub enum ExchangeHeadVerdict
+  pub struct ExchangeSession
+  pub fn ExchangeSession.close(move s: ExchangeSession)
+  pub fn ExchangeSession.new() -> ExchangeSession
+  pub struct FlightId
+  pub fn FlightId.new(raw: u64 = 0u64) -> FlightId
+  pub fn FlightId.raw(id: FlightId) -> u64
+  impl std.Hash for http.FlightId
+  pub enum Outcome
+  pub enum PullStep
+  pub fn Reactor.dispatch_exchange<T: Transport>(mut r: Reactor, mut t: T, router: Router, session: ExchangeSession, now: Now) needs { Exchange, SseHub, WorkerLane, PipeLane, std.sys.Poll } fails { std.sys.IoError }
+  pub fn Reactor.dispatch_exchange_sockets(mut r: Reactor, t: SocketTransport, router: Router, session: ExchangeSession, now: Now) needs { Exchange, SseHub, WorkerLane, PipeLane, std.sys.Net, std.sys.Poll } fails { std.sys.IoError }
+  pub fn Reactor.release_pipe_lane(mut r: Reactor) needs { PipeLane }
+  pub struct RequestMeta
+  pub fn RequestMeta.from_request( req: Request, conn_id: ConnId, request_id: u64, start_ns: u64, body_plan: BodyPlan, ) -> RequestMeta
+  impl std.Show for http.FlightId
+  impl std.Show for http.PullStep
+  pub struct TestServer
+  pub fn TestServer.call(server: TestServer, req: TestReq) -> TestRes needs { Exchange }
+  pub fn TestServer.get(server: TestServer, target: str) -> TestRes needs { Exchange }
+  pub fn TestServer.new(config: Config = Config {}) -> TestServer needs { Exchange } fails { RouteConflict }
+  pub fn TestServer.post_json<T: std.Json>(server: TestServer, target: str, value: T) -> TestRes needs { Exchange }
+  pub fn call_exchange(req: TestReq, config: Config = Config {}) -> TestRes needs { Exchange }
+  pub fn compile_exchange() -> Router needs { Exchange } fails { RouteConflict }
+  pub fn serve_exchange(port: u16, options: ServeOptions = ServeOptions {}) needs { Exchange, Ticker, SseHub, WorkerLane, PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, RouteConflict }
+  pub fn serve_exchange_on(listener: std.os.Fd, options: ServeOptions) needs { Exchange, Ticker, SseHub, WorkerLane, PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, RouteConflict }
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/server/offload.blood:
+  pub const DEFAULT_OFFLOAD_MAX_IN_FLIGHT: u64
+  pub const DEFAULT_OFFLOAD_RETRY_AFTER_SECS: u64
+  impl Eq for http.OffloadOptions
+  impl<T> Eq for http.OffloadResult<T>
+  impl Eq for http.Overloaded
+  impl IntoResponse for http.Overloaded
+  pub const OVERLOADED_503_WIRE: [u8; 136]
+  pub struct OffloadGate
+  pub fn OffloadGate.in_flight(gate: OffloadGate) -> u64
+  pub fn OffloadGate.max_in_flight(gate: OffloadGate) -> u64
+  pub fn OffloadGate.new(options: OffloadOptions) -> OffloadGate
+  pub fn OffloadGate.release(move gate: OffloadGate)
+  pub fn OffloadGate.retry_after_secs(gate: OffloadGate) -> Option<u64>
+  pub fn OffloadGate.share(gate: OffloadGate) -> OffloadGate
+  pub fn OffloadGate.try_acquire(gate: OffloadGate) -> OffloadPermit fails { Overloaded }
+  pub fn OffloadGate.try_run<R: ?Discard>(gate: OffloadGate, body: || -> R from { body }) -> R fails { Overloaded }
+  pub linear struct OffloadJob<T>
+  pub fn OffloadJob.cancel<T: ?Discard + std.Portable>(move job: OffloadJob<T>)
+  pub fn OffloadJob.complete<T: ?Discard + std.Portable>(move job: OffloadJob<T>, move value: T) -> Result<(), T>
+  pub fn OffloadJob.conn<T: ?Discard>(job: OffloadJob<T>) -> ConnId
+  pub struct OffloadOptions
+  pub linear struct OffloadPermit
+  pub fn OffloadPermit.release(move permit: OffloadPermit)
+  pub struct OffloadQueue<T>
+  pub fn OffloadQueue.close<T: ?Discard + std.Portable>(queue: OffloadQueue<T>)
+  pub fn OffloadQueue.close_drain<T: ?Discard + std.Portable>( move queue: OffloadQueue<T>, drop_item: |move OffloadResult<T>| -> () from { drop_item }, )
+  pub fn OffloadQueue.drain_into<T: ?Discard + std.Portable>( queue: OffloadQueue<T>, mut out: Vec<OffloadResult<T>>, ) -> u64
+  pub fn OffloadQueue.drain_wake<T: ?Discard>(queue: OffloadQueue<T>)
+  pub fn OffloadQueue.in_flight<T: ?Discard>(queue: OffloadQueue<T>) -> u64
+  pub fn OffloadQueue.is_closed<T: ?Discard + std.Portable>(queue: OffloadQueue<T>) -> bool
+  pub fn OffloadQueue.max_in_flight<T: ?Discard>(queue: OffloadQueue<T>) -> u64
+  pub fn OffloadQueue.new<T: ?Discard + std.Portable>(options: OffloadOptions) -> OffloadQueue<T>
+  pub fn OffloadQueue.pending<T: ?Discard + std.Portable>(queue: OffloadQueue<T>) -> u64
+  pub fn OffloadQueue.release<T: std.Portable>(move queue: OffloadQueue<T>)
+  pub fn OffloadQueue.retry_after_secs<T: ?Discard>(queue: OffloadQueue<T>) -> Option<u64>
+  pub fn OffloadQueue.share_gate<T: ?Discard>(queue: OffloadQueue<T>) -> OffloadGate
+  pub fn OffloadQueue.try_recv<T: ?Discard + std.Portable>(queue: OffloadQueue<T>) -> Option<OffloadResult<T>>
+  pub fn OffloadQueue.try_submit<T: ?Discard + std.Portable>( queue: OffloadQueue<T>, conn: ConnId, ) -> OffloadJob<T> fails { Overloaded }
+  pub fn OffloadQueue.with_wake<T: ?Discard + std.Portable>( options: OffloadOptions, move wake: OffloadWake, ) -> OffloadQueue<T>
+  pub struct OffloadResult<T>
+  pub enum OffloadWake
+  pub fn OffloadWake.drain(wake: OffloadWake)
+  pub fn OffloadWake.from_shared_uring(move wake: std.sync.Shared<std.sys.UringWake>) -> OffloadWake
+  pub fn OffloadWake.from_uring(move wake: std.sys.UringWake) -> OffloadWake
+  pub fn OffloadWake.from_waker(move waker: std.sys.Waker) -> OffloadWake
+  pub fn OffloadWake.none() -> OffloadWake
+  pub fn OffloadWake.release(move wake: OffloadWake)
+  pub fn OffloadWake.share(wake: OffloadWake) -> OffloadWake
+  pub fn OffloadWake.signal(wake: OffloadWake)
+  pub struct Overloaded
+  pub fn Overloaded.to_response(err: Overloaded) -> Response
+  impl Show for http.OffloadOptions
+  impl<T> Show for http.OffloadResult<T>
+  impl Show for http.Overloaded
+  impl Status for http.Overloaded
+  pub fn write_overloaded_503( mut tx: std.bytes.Bytes, date: [u8], retry_after_secs: Option<u64>, close: bool, )
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/server/pipe.blood:
+  pub const DEFAULT_PIPE_MAX_IN_FLIGHT: u64
+  impl std.Eq for http.PipeConfig
+  pub enum PipeAction
+  pub struct PipeConfig
+  pub service PipeLane default PipeLane.None
+  pub layer http.PipeLane.Live(config: PipeConfig): PipeLane needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+  pub layer http.PipeLane.None: PipeLane
+  impl std.Show for http.PipeConfig
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/server/reactor.blood:
+  pub enum Accepted
+  impl std.Eq for http.Accepted
+  impl std.Eq for http.Flow
+  impl std.Eq for http.ReactorPhase
+  impl std.Eq for http.SlotState
+  impl std.Eq for http.TickAction
+  pub enum Flow
+  pub struct Reactor
+  pub fn Reactor.begin_drain<T: Transport>(mut r: Reactor, mut t: T, now_ms: u64, drain_ms: u64) needs { std.sys.Poll }
+  pub fn Reactor.begin_drain_sockets(mut r: Reactor, t: SocketTransport, now_ms: u64, drain_ms: u64) needs { std.sys.Net, std.sys.Poll }
+  pub fn Reactor.close<T: Transport>(mut r: Reactor, mut t: T) needs { std.sys.Poll }
+  pub fn Reactor.close_sockets(mut r: Reactor, t: SocketTransport) needs { std.sys.Net, std.sys.Poll }
+  pub fn Reactor.dispatch_with<T: Transport, H: Handler + ?Discard>(mut r: Reactor, mut t: T, mut h: H, now: Now) needs { std.sys.Poll } fails { std.sys.IoError }
+  pub fn Reactor.dispatch_with_sockets<H: Handler + ?Discard>(mut r: Reactor, t: SocketTransport, mut h: H, now: Now) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError }
+  pub fn Reactor.id(r: Reactor) -> u64
+  pub fn Reactor.is_drained(r: Reactor) -> bool
+  pub fn Reactor.is_draining(r: Reactor) -> bool
+  pub fn Reactor.open(config: Config, listener: i32, max_conns: u64) -> Reactor needs { std.sys.Poll } fails { std.sys.IoError }
+  pub fn Reactor.pooled_rx_buffers(r: Reactor) -> u64
+  pub fn Reactor.unwatch_signal_fd(mut r: Reactor, fd: std.os.BorrowedFd) needs { std.sys.Poll }
+  pub fn Reactor.wait(mut r: Reactor, now_ms: u64) needs { std.sys.Poll } fails { std.sys.IoError }
+  pub fn Reactor.wait_capped(mut r: Reactor, now_ms: u64, max_wait_ms: u64) needs { std.sys.Poll } fails { std.sys.IoError }
+  pub fn Reactor.wait_until(mut r: Reactor, now_ms: u64, max_wait_ms: Option<u64>) needs { std.sys.Poll } fails { std.sys.IoError }
+  pub fn Reactor.waker(mut r: Reactor) -> std.sys.Waker fails { std.sys.IoError }
+  pub fn Reactor.watch_signal_fd(mut r: Reactor, fd: std.os.BorrowedFd) needs { std.sys.Poll } fails { std.sys.IoError }
+  impl std.Show for http.ReactorPhase
+  impl std.Show for http.SlotState
+  impl std.Show for http.TickAction
+  pub struct SocketTransport
+  pub fn SocketTransport.close(t: SocketTransport, fd: i32) needs { std.sys.Net }
+  pub fn SocketTransport.read(t: SocketTransport, fd: i32, mut rx: std.bytes.Bytes) -> Flow needs { std.sys.Net }
+  pub fn SocketTransport.shutdown_write(t: SocketTransport, fd: i32) needs { std.sys.Net }
+  pub fn SocketTransport.write(t: SocketTransport, fd: i32, tx: std.bytes.Bytes, from: u64) -> Flow needs { std.sys.Net }
+  pub enum TickAction
+  pub trait Transport
+  impl Transport for http.NoTransport
+  pub fn errno_of(err: std.sys.IoError) -> i32
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/server/reactor_stream.blood:
+  pub struct ClosedStream
+  pub struct ConnId
+  pub fn ConnId.raw(id: ConnId) -> u64
+  pub const DEFAULT_SSE_MAX_QUEUE_BYTES: u64
+  pub linear struct DetachedConn
+  pub fn DetachedConn.buffered_view(d: DetachedConn) -> [u8] from { d }
+  pub fn DetachedConn.close(move d: DetachedConn) needs { std.sys.Net }
+  pub fn DetachedConn.fd(d: DetachedConn) -> i32
+  pub fn DetachedConn.id(d: DetachedConn) -> ConnId
+  pub fn DetachedConn.into_fd(move d: DetachedConn) -> (std.os.Fd, std.bytes.Bytes)
+  pub fn DetachedConn.into_raw(move d: DetachedConn) -> (ConnId, i32, std.bytes.Bytes)
+  impl std.Eq for http.ClosedStream
+  impl std.Eq for http.ConnId
+  impl std.Eq for http.DrainDeadline
+  impl std.Eq for http.SseConfig
+  impl std.Eq for http.SsePush
+  impl std.Eq for http.StreamAction
+  impl std.Eq for http.StreamCloseReason
+  impl std.Eq for http.StreamFinish
+  impl std.Eq for http.StreamQueue
+  impl std.Eq for http.StreamRole
+  impl std.Hash for http.ConnId
+  pub fn Reactor.close_stream<T: Transport>(mut r: Reactor, mut t: T, id: ConnId) -> bool needs { std.sys.Poll }
+  pub fn Reactor.close_stream_sockets(mut r: Reactor, t: SocketTransport, id: ConnId) -> bool needs { std.sys.Net, std.sys.Poll }
+  pub fn Reactor.dispatch_stream<T: Transport, H: StreamHandler + ?Discard>(mut r: Reactor, mut t: T, mut h: H, now: Now) needs { std.sys.Poll } fails { std.sys.IoError }
+  pub fn Reactor.dispatch_stream_sockets<H: StreamHandler + ?Discard>(mut r: Reactor, t: SocketTransport, mut h: H, now: Now) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError }
+  pub fn Reactor.is_stream_alive(r: Reactor, id: ConnId) -> bool
+  pub fn Reactor.push_sse<T: Transport>(mut r: Reactor, mut t: T, id: ConnId, event: str, event_id: str, data: str, now_ms: u64) -> SsePush needs { std.sys.Poll }
+  pub fn Reactor.push_sse_raw<T: Transport>(mut r: Reactor, mut t: T, id: ConnId, bytes: [u8], now_ms: u64) -> SsePush needs { std.sys.Poll }
+  pub fn Reactor.push_sse_raw_sockets(mut r: Reactor, t: SocketTransport, id: ConnId, bytes: [u8], now_ms: u64) -> SsePush needs { std.sys.Net, std.sys.Poll }
+  pub fn Reactor.push_sse_sockets(mut r: Reactor, t: SocketTransport, id: ConnId, event: str, event_id: str, data: str, now_ms: u64) -> SsePush needs { std.sys.Net, std.sys.Poll }
+  pub fn Reactor.stream_count(r: Reactor) -> u64
+  pub fn Reactor.stream_queued(r: Reactor, id: ConnId) -> Option<u64>
+  pub fn Reactor.take_closed_streams(mut r: Reactor) -> Vec<ClosedStream>
+  pub fn Reactor.take_detached(mut r: Reactor) -> Vec<DetachedConn>
+  impl std.Show for http.ClosedStream
+  impl std.Show for http.ConnId
+  impl std.Show for http.SseConfig
+  impl std.Show for http.SsePush
+  impl std.Show for http.StreamAction
+  impl std.Show for http.StreamCloseReason
+  pub struct SseConfig
+  pub enum SsePush
+  pub enum StreamAction
+  pub enum StreamCloseReason
+  pub trait StreamHandler
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/server/server.blood:
+  pub enum BoundAddr
+  pub fn BoundAddr.is_unix(a: BoundAddr) -> bool
+  pub fn BoundAddr.port(a: BoundAddr) -> u16
+  pub linear struct BoundServer
+  impl std.Eq for http.BoundServer.Mode
+  pub fn BoundServer.addr(s: BoundServer) -> BoundAddr
+  pub fn BoundServer.bind(move config: ServerConfig) -> (BoundServer, ServerHandle) needs { std.sys.Net } fails { std.sys.IoError }
+  pub fn BoundServer.bind_unix(path: str, move config: ServerConfig) -> (BoundServer, ServerHandle) needs { std.sys.Net, std.sys.Unix } fails { std.sys.IoError }
+  pub fn BoundServer.close(move s: BoundServer) needs { std.sys.Net }
+  pub fn BoundServer.from_listener(move listener: std.os.Fd, addr: BoundAddr, move config: ServerConfig) -> (BoundServer, ServerHandle)
+  pub fn BoundServer.handle(s: BoundServer) -> ServerHandle
+  pub fn BoundServer.port(s: BoundServer) -> u16
+  pub fn BoundServer.run(move s: BoundServer) needs { Exchange, Ticker, SseHub, WorkerLane, PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, RouteConflict }
+  pub fn BoundServer.run_on_signals(move s: BoundServer, signals: std.sys.SignalWatcher) needs { Exchange, Ticker, SseHub, WorkerLane, PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, RouteConflict }
+  pub fn BoundServer.run_tls(move s: BoundServer, move server: tls.TlsServer) needs { Exchange, Ticker, SseHub, WorkerLane, PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, RouteConflict }
+  pub fn BoundServer.run_tls_on_signals(move s: BoundServer, move server: tls.TlsServer, signals: std.sys.SignalWatcher) needs { Exchange, Ticker, SseHub, WorkerLane, PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals } fails { std.sys.IoError, RouteConflict }
+  pub fn BoundServer.run_unix(move s: BoundServer) needs { Exchange, Ticker, SseHub, WorkerLane, PipeLane, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, RouteConflict }
+  pub fn BoundServer.run_unix_on_signals(move s: BoundServer, signals: std.sys.SignalWatcher) needs { Exchange, Ticker, SseHub, WorkerLane, PipeLane, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, RouteConflict }
+  impl std.Eq for http.BoundAddr
+  pub struct ServerConfig
+  pub struct ServerHandle
+  pub fn ServerHandle.addr(h: ServerHandle) -> BoundAddr
+  pub fn ServerHandle.applied_generation(h: ServerHandle) -> u64
+  pub fn ServerHandle.generation(h: ServerHandle) -> u64
+  pub fn ServerHandle.is_done(h: ServerHandle) -> bool
+  pub fn ServerHandle.is_ready(h: ServerHandle) -> bool
+  pub fn ServerHandle.is_stopping(h: ServerHandle) -> bool
+  pub fn ServerHandle.port(h: ServerHandle) -> u16
+  pub fn ServerHandle.release(move h: ServerHandle)
+  pub fn ServerHandle.reload(h: ServerHandle) -> u64
+  pub fn ServerHandle.set_ready(h: ServerHandle, ready: bool)
+  pub fn ServerHandle.share(h: ServerHandle) -> ServerHandle
+  pub fn ServerHandle.shutdown(h: ServerHandle)
+  pub fn ServerHandle.wait(h: ServerHandle)
+  pub fn ServerHandle.wait_timeout(h: ServerHandle, timeout_ns: u64) -> bool
+  pub fn ServerHandle.wake(h: ServerHandle)
+  impl std.Show for http.BoundAddr
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/server/sse_hub.blood:
+  pub const DEFAULT_SSE_HUB_MAX_PENDING: u64
+  pub const DEFAULT_SSE_HUB_MAX_TOPICS: u64
+  pub const DEFAULT_SSE_HUB_MAX_TOPICS_PER_CONN: u64
+  impl std.Eq for http.SseDelivery
+  impl std.Eq for http.SseFrame
+  impl std.Eq for http.SseHubConfig
+  impl std.Show for http.SseDelivery
+  impl std.Show for http.SseFrame
+  impl std.Show for http.SseHubConfig
+  pub struct SseDelivery
+  pub struct SseFrame
+  pub fn SseFrame.data(move data: str) -> SseFrame
+  pub shareable service SseHub default SseHub.None
+  pub layer http.SseHub.Memory(config: SseHubConfig): SseHub needs { std.sys.Random } fails { std.sys.IoError }
+  pub layer http.SseHub.MemoryWithKey(key: std.crypto.SipKey, config: SseHubConfig): SseHub
+  pub layer http.SseHub.None: SseHub
+  pub struct SseHubConfig
+  pub fn flush_sse_hub<T: Transport>(mut r: Reactor, mut t: T, now_ms: u64) needs { SseHub, std.sys.Poll }
+  pub fn flush_sse_hub_sockets(mut r: Reactor, t: SocketTransport, now_ms: u64) needs { SseHub, std.sys.Net, std.sys.Poll }
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/server/static.blood:
+  pub struct ByteRange
+  pub fn ByteRange.len(r: ByteRange) -> u64
+  pub enum ByteRangeResult
+  impl std.Eq for http.ByteRange
+  impl std.Eq for http.ByteRangeResult
+  impl std.Eq for http.Precondition
+  impl std.Eq for http.SymlinkPolicy
+  pub struct FileHead
+  pub struct FileOptions
+  pub enum Precondition
+  impl std.Show for http.ByteRange
+  impl std.Show for http.ByteRangeResult
+  impl std.Show for http.Precondition
+  impl std.Show for http.SymlinkPolicy
+  pub enum StaticReply
+  pub fn StaticReply.close(move r: StaticReply) needs { std.sys.Fs }
+  pub fn StaticReply.into_response(move r: StaticReply, max_bytes: u64) -> Response needs { std.sys.Fs }
+  pub fn StaticReply.write_head(head: FileHead, mut tx: std.bytes.Bytes, date: [u8], close: bool)
+  pub enum SymlinkPolicy
+  pub fn check_conditions( req: WireRequest, rx: [u8], modified: Option<std.time.Timestamp>, etag: Option<str>, ) -> Precondition
+  pub fn file_etag(len: u64, modified: std.time.Timestamp) -> str
+  pub fn format_date(t: std.time.Timestamp) -> str
+  pub fn if_range_matches(header: str, modified: Option<std.time.Timestamp>, etag: Option<str>) -> bool
+  pub fn open_static_file( root: std.path.OsPath, raw_path: str, req: Request, options: FileOptions = FileOptions {}, ) -> StaticReply needs { std.sys.Fs }
+  pub fn parse_byte_range(header: str, size: u64) -> ByteRangeResult
+  pub fn serve_file( root: std.path.OsPath, raw_path: str, req: Request, options: FileOptions = FileOptions {}, ) -> Response needs { std.sys.Fs }
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/server/ticker.blood:
+  pub service Ticker default Ticker.None
+  pub layer http.Ticker.None: Ticker
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/server/timer_wheel.blood:
+  pub struct TimerWheel
+  pub fn TimerWheel.due_of(w: TimerWheel, slot: u64) -> Option<u64>
+  pub fn TimerWheel.is_empty(w: TimerWheel) -> bool
+  pub fn TimerWheel.len(w: TimerWheel) -> u64
+  pub fn TimerWheel.new() -> TimerWheel
+  pub fn TimerWheel.next(w: TimerWheel) -> Option<u64>
+  pub fn TimerWheel.next_cached(mut w: TimerWheel) -> Option<u64>
+  pub fn TimerWheel.pop_due(mut w: TimerWheel, now_ms: u64) -> Option<u64>
+  pub fn TimerWheel.set(mut w: TimerWheel, slot: u64, due: Option<u64>) requires slot < std.u32.MAX_U64
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/server/uring_reactor.blood:
+  impl Eq for http.UringRunOutcome
+  pub enum UringRunOutcome
+  pub fn try_serve_router_uring( listener: std.os.Fd, router: Router, options: ServeOptions, on_tick: |u64| -> TickAction, ) -> UringRunOutcome needs { App, std.sys.Net, std.sys.Clock } fails { std.sys.IoError }
+  impl Eq for http.uring.ExitKind
+  impl Eq for http.uring.ExitState
+  pub enum http.uring.ExitKind
+  pub struct http.uring.ExitState
+  pub const http.uring.GEN_MASK: u64
+  pub const http.uring.LINUX_ECANCELED: i32
+  pub const http.uring.LINUX_ENOBUFS: i32
+  pub const http.uring.LINUX_ENOTSOCK: i32
+  pub const http.uring.LINUX_EOPNOTSUPP: i32
+  pub const http.uring.MAX_CQES_PER_TURN: u32
+  pub const http.uring.SLOT_MASK: u64
+  pub enum http.uring.SendPush
+  impl Show for http.uring.ExitKind
+  impl Show for http.uring.ExitState
+  pub const http.uring.TAG_ACCEPT: u64
+  pub const http.uring.TAG_CANCEL: u64
+  pub const http.uring.TAG_POLL: u64
+  pub const http.uring.TAG_RECV: u64
+  pub const http.uring.TAG_SEND: u64
+  pub const http.uring.TAG_STOP: u64
+  pub const http.uring.TAG_TIMEOUT: u64
+  pub fn http.uring.accept_is_fatal(cfd: i32, ever_entered: bool) -> bool
+  pub fn http.uring.cancel_once(mut ring: std.sys.Uring, target_ud: u64, ud: u64) -> bool
+  pub fn http.uring.classify_exit(state: http.uring.ExitState) -> http.uring.ExitKind
+  pub fn http.uring.flush_sq(mut ring: std.sys.Uring)
+  pub fn http.uring.gen(ud: u64) -> u64
+  pub fn http.uring.is_native_fd(fd: i32) -> bool needs { std.sys.Net }
+  pub fn http.uring.is_transient_cqe(res: i32) -> bool
+  pub fn http.uring.next_gen(mut gen_next: u64) -> u64
+  pub fn http.uring.push_cancel(mut ring: std.sys.Uring, mut pending_cancel: Vec<u64>, target_ud: u64)
+  pub fn http.uring.push_poll(mut ring: std.sys.Uring, fd: i32, ud: u64) -> bool needs { std.sys.Net }
+  pub fn http.uring.push_send_once(mut ring: std.sys.Uring, fd: i32, move tx: std.bytes.Bytes, from: u64, ud: u64) -> http.uring.SendPush needs { std.sys.Net }
+  pub fn http.uring.push_send_retry(mut ring: std.sys.Uring, fd: i32, move tx: std.bytes.Bytes, from: u64, ud: u64) -> http.uring.SendPush needs { std.sys.Net }
+  pub fn http.uring.shutdown_rd(ring: std.sys.Uring, fd: i32) needs { std.sys.Net }
+  pub fn http.uring.shutdown_rdwr(ring: std.sys.Uring, fd: i32) needs { std.sys.Net }
+  pub fn http.uring.slot(ud: u64) -> u64
+  pub fn http.uring.tag(ud: u64) -> u64
+  pub fn http.uring.take_bytes(mut b: std.bytes.Bytes) -> std.bytes.Bytes
+  pub fn http.uring.tune_tcp(ring: std.sys.Uring, fd: i32) needs { std.sys.Net }
+  pub fn http.uring.user_data(tag: u64, gen: u64, slot: u64) -> u64
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/server/uring_stream.blood:
+  impl std.Eq for http.QueueCharge
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/server/worker.blood:
+  pub const DEFAULT_WORKER_MAX_RESPONSE_BYTES: u64
+  impl std.Eq for http.WorkerConfig
+  impl std.Eq for http.WorkerLimitExceeded
+  impl std.Show for http.WorkerConfig
+  impl std.Show for http.WorkerLimitExceeded
+  pub struct WorkerConfig
+  pub shareable service WorkerHandler default WorkerHandler.None
+  pub layer http.WorkerHandler.None: WorkerHandler
+  pub service WorkerLane default WorkerLane.None
+  pub layer http.WorkerLane.FromPool(pool: WorkerPool): WorkerLane needs { SseHub }
+  pub layer http.WorkerLane.None: WorkerLane
+  pub struct WorkerLimitExceeded
+  pub struct WorkerPool
+  pub fn WorkerPool.close(pool: WorkerPool)
+  pub fn WorkerPool.in_flight(pool: WorkerPool) -> u64
+  pub fn WorkerPool.max_workers() -> u64 needs { std.tasks.Tasks }
+  pub fn WorkerPool.new(config: WorkerConfig) -> WorkerPool needs { std.tasks.Tasks } fails { WorkerLimitExceeded }
+  pub fn WorkerPool.release(move pool: WorkerPool)
+  pub fn WorkerPool.run(pool: WorkerPool) needs { WorkerHandler, SseHub, std.tasks.Tasks }
+  pub fn WorkerPool.share(pool: WorkerPool) -> WorkerPool
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/sse.blood:
+  impl std.Eq for http.SseEvent
+  pub const http.SSE_DATA_MAX: u64
+  pub const http.SSE_LINE_MAX: u64
+  impl std.Show for http.SseEvent
+  pub struct http.SseEvent
+  pub struct http.SseParser
+  pub fn http.SseParser.feed(mut p: http.SseParser, src: std.bytes.Bytes, from: u64, to: u64, on_event: |http.SseEvent| -> bool) -> bool fails { http.BadReply }
+  pub fn http.SseParser.new() -> http.SseParser
+  pub fn http.SseParser.step(mut p: http.SseParser, src: [u8], mut at: u64) -> Option<http.SseEvent> fails { http.BadReply }
+  pub fn http.read_deadline(now: u64, ms: u64) -> u64
+  pub fn http.sse_request(method: http.Method, url: str, headers: str, body: str) -> str fails { http.BadUrl, http.NoTls }
+  pub fn http.sse_request_tls(method: http.Method, url: str, headers: str, body: str) -> str fails { http.BadUrl }
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/sse_writer.blood:
+  pub linear struct http.SseWriter
+  pub fn SseWriter.begin(mut tx: std.bytes.Bytes, status: u16, date: [u8]) -> SseWriter
+  pub fn SseWriter.event(w: SseWriter, mut tx: std.bytes.Bytes, event: str, id: str, data: str)
+  pub fn SseWriter.finish(move w: SseWriter)
+  pub fn SseWriter.from_response(mut tx: std.bytes.Bytes, move response: ResponseWriter) -> SseWriter
+  pub fn SseWriter.keepalive(w: SseWriter, mut tx: std.bytes.Bytes)
+  pub fn SseWriter.patch_elements(w: SseWriter, mut tx: std.bytes.Bytes, markup: html.Html)
+  pub fn SseWriter.send(w: SseWriter, mut tx: std.bytes.Bytes, data: str)
+  pub fn http.begin_event_stream(mut tx: std.bytes.Bytes, status: u16, date: [u8])
+  pub fn http.sse_event(mut out: std.bytes.Bytes, event: str, id: str, data: str)
+  pub fn http.sse_keepalive(mut out: std.bytes.Bytes)
+  pub fn http.sse_patch_elements(mut out: std.bytes.Bytes, markup: html.Html)
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/tls_service.blood:
+  impl std.Eq for http.TlsAlpn
+  impl std.Eq for http.TlsConnectConfig
+  impl std.Eq for http.TlsIssuer
+  impl std.Eq for http.TlsMintCap
+  impl std.Eq for http.TlsPeerInfo
+  impl std.Show for http.TlsAlpn
+  impl std.Show for http.TlsConnectConfig
+  impl std.Show for http.TlsIssuer
+  impl std.Show for http.TlsPeerInfo
+  pub service http.Tls
+  pub fn http.Tls.read(s: TlsStream, max_bytes: u64) -> Vec<u8> from {} needs { http.Tls } fails { ClientError }
+  pub fn http.Tls.write_some(s: TlsStream, data: [u8]) -> u64 needs { http.Tls } fails { ClientError }
+  pub enum TlsAlpn
+  pub struct TlsConnectConfig
+  pub struct TlsIssuer
+  pub fn TlsIssuer.next() -> TlsMintCap
+  pub struct TlsMintCap
+  pub fn TlsMintCap.id(cap: TlsMintCap) -> u64
+  pub layer TlsNone: http.Tls
+  pub struct TlsOpened
+  pub struct TlsPeerInfo
+  pub linear struct TlsStream
+  pub fn TlsStream.mint(cap: TlsMintCap, slot: u32, gen: u32) -> TlsStream
+  pub fn TlsStream.parts(cap: TlsMintCap, s: TlsStream) -> Option<(u32, u32)>
+  pub fn TlsStream.unpack(cap: TlsMintCap, move s: TlsStream) -> Option<(u32, u32)>
+.blood/pkgs/3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95/websocket.blood:
+  impl std.Eq for http.WsDecoded
+  impl std.Eq for http.WsFrame
+  impl std.Show for http.WsDecoded
+  impl std.Show for http.WsFrame
+  pub const WS_OPCODE_BINARY: u8
+  pub const WS_OPCODE_CLOSE: u8
+  pub const WS_OPCODE_CONTINUATION: u8
+  pub const WS_OPCODE_PING: u8
+  pub const WS_OPCODE_PONG: u8
+  pub const WS_OPCODE_TEXT: u8
+  pub enum http.WsDecoded
+  pub struct http.WsFrame
+  pub fn http.websocket_accept_key(client_key: str) -> str
+  pub fn http.ws_decode_frame(rx: [u8], max_payload: u64) -> http.WsDecoded
+  pub fn http.ws_encode_frame(fin: bool, opcode: u8, payload: [u8], mask: Option<[u8; 4]>) -> std.bytes.Bytes
+  pub fn http.ws_encode_frame_into(mut out: std.bytes.Bytes, fin: bool, opcode: u8, payload: [u8], mask: Option<[u8; 4]>)

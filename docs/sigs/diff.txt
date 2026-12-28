@@ -1,0 +1,182 @@
+.blood/pkgs/78f42f11e17cc5a738bf775d8b764e3f5320401738c934917e6a644f53b5e74d/compare.blood:
+  pub enum Algorithm
+  pub struct Comparison
+  pub fn Comparison.changed(c: Comparison, a: [u8], b: [u8]) -> bool
+  pub fn Comparison.next(c: Comparison, a: [u8], b: [u8], context: u64, mut at: u64) -> Option<Section>
+  pub fn Comparison.visible_stats(c: Comparison, a: [u8], b: [u8]) -> Stats
+  impl Eq for diff.Algorithm
+  impl Eq for diff.Space
+  pub struct Options
+  pub fn Options.normalizes(o: Options) -> bool
+  pub struct Section
+  pub fn Section.part(s: Section, edits: [Edit], k: u64) -> Edit
+  pub fn Section.parts(s: Section) -> u64
+  pub enum Space
+  pub fn compare(a: [u8], b: [u8], opts: Options, context: u64) -> Comparison
+  pub fn compare_pretrimmed(a: [u8], b: [u8], opts: Options, w: Window, context: u64) -> Comparison
+  pub fn same_lines(a: [u8], b: [u8], o: Options) -> bool
+.blood/pkgs/78f42f11e17cc5a738bf775d8b764e3f5320401738c934917e6a644f53b5e74d/diff.blood:
+  pub struct Edit
+  pub enum EditOp
+  impl std.Eq for diff.Edit
+  impl std.Eq for diff.EditOp
+  pub struct Hunk
+  pub struct Stats
+  pub fn context_gap(context: u64) -> u64
+  pub fn diff_lines(a: [u8], b: [u8]) -> Vec<Edit>
+  pub fn group_hunks(edits: [Edit], context: u64) -> Vec<Hunk>
+  pub fn stats(edits: [Edit]) -> Stats
+.blood/pkgs/78f42f11e17cc5a738bf775d8b764e3f5320401738c934917e6a644f53b5e74d/differ.blood:
+  pub struct Differ
+  pub fn Differ.edits(d: Differ) -> [Edit]
+  pub fn Differ.new(move base: Vec<u8>) -> Differ
+  pub fn Differ.original(d: Differ) -> [u8]
+  pub fn Differ.update(mut d: Differ, revision: [u8], algorithm: Algorithm)
+.blood/pkgs/78f42f11e17cc5a738bf775d8b764e3f5320401738c934917e6a644f53b5e74d/edit_match.blood:
+  impl std.Eq for diff.MatchTier
+  pub struct MatchSet
+  pub struct MatchSpan
+  pub enum MatchTier
+  pub fn ascii_range(d: [u8], from: u64, to: u64) -> bool
+  pub fn cascade(source: [u8], view: [u8], needle: [u8], has_cr: bool) -> MatchSet
+  pub fn copy_bytes(d: [u8]) -> std.bytes.Bytes
+  pub fn edit_apply(source: [u8], search: [u8], replacement: [u8], all: bool) -> std.bytes.Bytes
+  pub fn edit_matches(source: [u8], search: [u8]) -> MatchSet
+  pub fn find_all(hay: [u8], needle: [u8]) -> Vec<MatchSpan>
+  pub fn find_line_occurrences(view: [u8], search: [u8]) -> Vec<MatchSpan>
+  pub fn find_normalized(view: [u8], needle: [u8]) -> Vec<MatchSpan>
+  pub fn has_mappable(d: [u8]) -> bool
+  pub fn hash_words(d: [u8], from: u64, to: u64) -> (u64, bool)
+  pub fn key_hash(d: [u8], from: u64, to: u64) -> u64
+  pub fn key_same(a: [u8], a0: u64, a1: u64, b: [u8], b0: u64, b1: u64) -> bool
+  pub fn lf_view(s: [u8]) -> std.bytes.Bytes
+  pub fn line_keys(view: [u8]) -> (Vec<u64>, Vec<u64>)
+  pub fn next_norm_start(view: [u8], from: u64, first: u8) -> u64
+  pub fn norm_match_end(view: [u8], at: u64, needle: [u8]) -> Option<u64>
+  pub fn normalize_copy(s: [u8]) -> std.bytes.Bytes
+  pub fn normalize_into(d: [u8], from: u64, to: u64, mut buf: [u8], cap: u64) -> Option<u64>
+  pub fn remap_crlf(source: [u8], spans: Vec<MatchSpan>) -> Vec<MatchSpan>
+  pub fn same_without_cr(a: [u8], b: [u8]) -> bool
+.blood/pkgs/78f42f11e17cc5a738bf775d8b764e3f5320401738c934917e6a644f53b5e74d/edit_match/align.blood:
+  pub enum Ending
+  pub struct SplitRegion
+  pub fn align_lines(reg: [u8], before: SplitRegion, after: [u8], after_ranges: SplitRegion) -> Vec<i64>
+  pub fn contains_crlf(d: [u8]) -> bool
+  pub fn ending_of(d: [u8], fallback: Ending) -> Ending
+  pub fn expand_endings(replacement: [u8], e: Ending) -> std.bytes.Bytes
+  pub fn has_bare_lf(d: [u8]) -> bool
+  pub fn push_ending(mut out: std.bytes.Bytes, e: Ending)
+  pub fn split_region(d: [u8]) -> SplitRegion
+  pub fn split_replacement(d: [u8]) -> SplitRegion
+  pub fn with_region_endings(reg: [u8], replacement: [u8], fallback: Ending) -> std.bytes.Bytes
+.blood/pkgs/78f42f11e17cc5a738bf775d8b764e3f5320401738c934917e6a644f53b5e74d/ffi.blood:
+  pub const BDIFF_ABI_VERSION: u32
+  pub const BDIFF_ERR_INVALID: i64
+  pub const BDIFF_ERR_NONE: i64
+  pub const BDIFF_ERR_OVERFLOW: i64
+  pub const BDIFF_FILE_HEADERS: u32
+  pub const BDIFF_HEADERS_ALL: u32
+  pub const BDIFF_INDEX: u32
+  pub const BDIFF_MATCH_HEADER: u64
+  pub const BDIFF_MATCH_RECORD: u64
+  pub const BDIFF_MINIMAL: u32
+  pub const BDIFF_REPLACE_ALL: u32
+  pub const BDIFF_RUN_HEADER: u64
+  pub const BDIFF_RUN_RECORD: u64
+  pub const BDIFF_TIER_EXACT: u32
+  pub const BDIFF_TIER_NONE: u32
+  pub const BDIFF_TIER_TRAILING: u32
+  pub const BDIFF_TIER_UNICODE: u32
+  pub const BDIFF_UNDERLINE: u32
+  pub fn abi_edit_find(source: [u8], search: [u8], mut out: [u8]) -> i64
+  pub fn abi_edit_replace(source: [u8], search: [u8], replacement: [u8], flags: u32, mut out: [u8]) -> i64
+  pub fn abi_lines(old: [u8], new: [u8], mut out: [u8]) -> i64
+  pub fn abi_patch(file_a: [u8], file_b: [u8], old: [u8], new: [u8], hdr_a: [u8], hdr_b: [u8], context: u32, flags: u32, mut out: [u8]) -> i64
+  pub fn abi_unified(file_a: [u8], file_b: [u8], old: [u8], new: [u8], hdr_a: [u8], hdr_b: [u8], context: u32, flags: u32, mut out: [u8]) -> i64
+  pub fn abi_version() -> u32
+  pub fn c_differ_free(handle: u64)
+  pub fn c_differ_lines(handle: u64, revision: [u8], flags: u32, mut out: [u8]) -> i64
+  pub fn c_differ_new(base: [u8]) -> u64
+  pub fn c_differ_unified(handle: u64, revision: [u8], old_label: [u8], new_label: [u8], context: u32, flags: u32, mut out: [u8]) -> i64
+  pub fn c_edit_find(source: [u8], search: [u8], mut out: [u8]) -> i64
+  pub fn c_edit_replace(source: [u8], search: [u8], replacement: [u8], flags: u32, mut out: [u8]) -> i64
+  pub fn c_lines(old: [u8], new: [u8], mut out: [u8]) -> i64
+  pub fn c_patch(file_a: [u8], file_b: [u8], old: [u8], new: [u8], hdr_a: [u8], hdr_b: [u8], context: u32, flags: u32, mut out: [u8]) -> i64
+  pub fn c_unified(file_a: [u8], file_b: [u8], old: [u8], new: [u8], hdr_a: [u8], hdr_b: [u8], context: u32, flags: u32, mut out: [u8]) -> i64
+  pub fn c_version() -> u32
+.blood/pkgs/78f42f11e17cc5a738bf775d8b764e3f5320401738c934917e6a644f53b5e74d/frontier.blood:
+  impl Eq for diff.SearchKind
+.blood/pkgs/78f42f11e17cc5a738bf775d8b764e3f5320401738c934917e6a644f53b5e74d/jsdiff.blood:
+  pub const JSF_ALL: u32
+  pub const JSF_FILE_HEADERS: u32
+  pub const JSF_INDEX: u32
+  pub const JSF_UNDERLINE: u32
+  pub struct JsDiff
+  pub struct JsPatch
+  pub fn estimate_jsdiff_bytes(la: Lines, lb: Lines, runs: [Edit], flags: u32, file_a: [u8], file_b: [u8], hdr_a: [u8], hdr_b: [u8], context: u64) -> u64
+  pub fn jsdiff_patch(a: [u8], la: Lines, b: [u8], lb: Lines, runs: [Edit], flags: u32, file_a: [u8], file_b: [u8], hdr_a: [u8], hdr_b: [u8], context: u64) -> JsPatch
+  pub fn jsdiff_runs(a: [u8], la: Lines, b: [u8], lb: Lines) -> JsDiff
+.blood/pkgs/78f42f11e17cc5a738bf775d8b764e3f5320401738c934917e6a644f53b5e74d/lines.blood:
+  pub const FNV_OFFSET: u64
+  pub const FNV_PRIME: u64
+  pub struct Lines
+  pub fn Lines.len(l: Lines) -> u64
+  pub fn Lines.same(l: Lines, a: [u8], i: u64, other: Lines, b: [u8], j: u64) -> bool
+  pub struct Window
+  pub fn Window.a_end(w: Window) -> u64
+  pub fn Window.b_end(w: Window) -> u64
+  pub fn Window.base(w: Window) -> u64
+  pub fn Window.start(w: Window) -> u64
+  pub fn advance_lines(d: [u8], pos: u64, context: u64) -> u64
+  pub fn is_binary(d: [u8]) -> bool
+  pub fn line_count(d: [u8]) -> u64
+  pub fn rewind_lines(d: [u8], pos: u64, context: u64) -> u64
+  pub fn window(a: [u8], b: [u8], context: u64) -> Window
+.blood/pkgs/78f42f11e17cc5a738bf775d8b764e3f5320401738c934917e6a644f53b5e74d/merge3.blood:
+  pub enum ConflictStyle
+  pub struct Merge3Options
+  pub struct Merge3Out
+  pub fn conflict_block(base: [u8], ours: [u8], theirs: [u8], opts: Merge3Options) -> Merge3Out
+  pub fn merge_lines_3way(base: [u8], ours: [u8], theirs: [u8], opts: Merge3Options) -> Merge3Out
+.blood/pkgs/78f42f11e17cc5a738bf775d8b764e3f5320401738c934917e6a644f53b5e74d/patch.blood:
+  impl std.Eq for diff.HunkHeader
+  impl std.Eq for diff.NoNewlineTarget
+  impl std.Eq for diff.PatchError
+  impl std.Eq for diff.PatchRow
+  impl std.Eq for diff.Span
+  pub struct HunkHeader
+  pub enum NoNewlineTarget
+  pub enum PatchError
+  pub enum PatchRow
+  pub fn PatchRow.raw(row: PatchRow) -> Span
+  pub struct PatchRows
+  pub fn PatchRows.next(mut r: PatchRows) -> Option<PatchRow>
+  impl PatchSink for std.bytes.Bytes
+  impl PatchSink for std.bytes.SpareWriter
+  impl std.Show for diff.HunkHeader
+  impl std.Show for diff.NoNewlineTarget
+  impl std.Show for diff.PatchError
+  impl std.Show for diff.PatchRow
+  impl std.Show for diff.Span
+  pub struct Span
+  pub fn Span.is_empty(span: Span) -> bool
+  pub fn Span.len(span: Span) -> u64
+  pub fn Span.slice(span: Span, data: [u8]) -> [u8]
+  pub fn apply_unified(base: [u8], patch: [u8]) -> std.bytes.Bytes fails { PatchError }
+  pub fn format_unified(a: [u8], b: [u8], label_a: str, label_b: str, context: u64) -> std.bytes.Bytes
+  pub fn format_unified_raw(a: [u8], b: [u8], label_a: [u8], label_b: [u8], context: u64) -> std.bytes.Bytes
+  pub fn hunk_header(d: [u8], start: u64, end: u64) -> Option<HunkHeader>
+  pub fn patch_rows(patch: [u8]) -> PatchRows
+.blood/pkgs/78f42f11e17cc5a738bf775d8b764e3f5320401738c934917e6a644f53b5e74d/render.blood:
+  impl Eq for diff.Ink
+  pub enum Ink
+  pub struct Presentation
+  pub struct Rows
+  pub fn Rows.new() -> Rows
+  pub fn Rows.push(mut w: Rows, mut out: std.bytes.Bytes, d: [u8], starts: [u64], from: u64, to: u64, prefix: str, ink: Ink, p: Presentation, limit: u64) -> bool
+  pub struct Unified
+  pub fn Unified.new() -> Unified
+  pub fn Unified.push(mut w: Unified, mut out: std.bytes.Bytes, a: [u8], b: [u8], c: Comparison, h: Section, base: u64, p: Presentation, limit: u64) -> bool
+  pub fn end_ink(mut out: std.bytes.Bytes, ink: Ink)
+  pub fn push_title(mut out: std.bytes.Bytes, prefix: str, label: [u8], color: bool)
+  pub fn start_ink(mut out: std.bytes.Bytes, ink: Ink)

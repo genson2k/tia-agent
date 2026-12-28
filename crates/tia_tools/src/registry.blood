@@ -1,0 +1,396 @@
+namespace tia_tools
+
+// ============================================================================
+// Capability-gated built-in tool registry
+// ============================================================================
+
+@derive(Eq, Show)
+pub struct ToolRegistry {
+    pub tools: Vec<tia_core.ToolSpec>,
+    pub allowed_caps: Vec<tia_core.Capability>,
+}
+
+pub fn builtin_tool_specs() -> Vec<tia_core.ToolSpec> {
+    let specs: Vec<tia_core.ToolSpec> = Vec.new<tia_core.ToolSpec>()
+    specs.push(tia_core.ToolSpec {
+        name: "read",
+        description: "Read a window of a text file with 1-indexed line numbers.",
+        parameters_schema_json: r#"{"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer"},"max_lines":{"type":"integer"}},"required":["path"]}"#,
+        required_cap: .FsRead,
+        is_dynamic: false,
+    })
+    specs.push(tia_core.ToolSpec {
+        name: "write",
+        description: "Write text content to a file and return a byte/line summary.",
+        parameters_schema_json: r#"{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}"#,
+        required_cap: .FsWrite,
+        is_dynamic: false,
+    })
+    specs.push(tia_core.ToolSpec {
+        name: "edit",
+        description: "Apply an atomic multi-hunk 3-tier patch to a file. Pass either hunks:[{old_text,new_text,replace_all?}] or top-level old_text+new_text.",
+        parameters_schema_json: r#"{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"},"replace_all":{"type":"boolean"},"hunks":{"type":"array","items":{"type":"object","properties":{"old_text":{"type":"string"},"new_text":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["old_text","new_text"]}}},"required":["path"]}"#,
+        required_cap: .FsWrite,
+        is_dynamic: false,
+    })
+    specs.push(tia_core.ToolSpec {
+        name: "grep",
+        description: "Recursively search text files with a regular expression.",
+        parameters_schema_json: r#"{"type":"object","properties":{"root":{"type":"string"},"pattern":{"type":"string"},"max_matches":{"type":"integer"}},"required":["pattern"]}"#,
+        required_cap: .FsRead,
+        is_dynamic: false,
+    })
+    specs.push(tia_core.ToolSpec {
+        name: "find",
+        description: "Recursively list files and fuzzy-rank matching paths.",
+        parameters_schema_json: r#"{"type":"object","properties":{"root":{"type":"string"},"query":{"type":"string"},"max_results":{"type":"integer"}},"required":["query"]}"#,
+        required_cap: .FsRead,
+        is_dynamic: false,
+    })
+    specs.push(tia_core.ToolSpec {
+        name: "bash",
+        description: "Run a shell command with head+tail ring-buffered output capture.",
+        parameters_schema_json: r#"{"type":"object","properties":{"command":{"type":"string"},"max_output_bytes":{"type":"integer"}},"required":["command"]}"#,
+        required_cap: .ProcessExec,
+        is_dynamic: false,
+    })
+    specs
+}
+
+pub fn ToolRegistry.new() -> ToolRegistry {
+    ToolRegistry {
+        tools: builtin_tool_specs(),
+        allowed_caps: [.Pure, .FsRead, .FsWrite, .ProcessExec],
+    }
+}
+
+pub fn ToolRegistry.builtin() -> ToolRegistry {
+    ToolRegistry.new()
+}
+
+pub fn ToolRegistry.read_only() -> ToolRegistry {
+    ToolRegistry {
+        tools: builtin_tool_specs(),
+        allowed_caps: [.Pure, .FsRead],
+    }
+}
+
+pub fn ToolRegistry.default() -> ToolRegistry {
+    ToolRegistry.new()
+}
+
+priv fn cap_name(c: tia_core.Capability) -> str {
+    match c {
+        .Pure => "Pure",
+        .FsRead => "FsRead",
+        .FsWrite => "FsWrite",
+        .ProcessExec => "ProcessExec",
+        .Network => "Network",
+        .PluginSandbox => "PluginSandbox",
+    }
+}
+
+priv fn cap_allowed(reg: ToolRegistry, cap: tia_core.Capability) -> bool {
+    for c in reg.allowed_caps {
+        if c == cap {
+            return true
+        }
+    }
+    false
+}
+
+priv fn required_cap_of(reg: ToolRegistry, name: str) -> Option<tia_core.Capability> {
+    for t in reg.tools {
+        if t.name == name {
+            return .Some(t.required_cap)
+        }
+    }
+    .None
+}
+
+priv fn opt_str_field(args_json: str, key: str) -> Option<str> {
+    let c: std.json.Cursor = std.json.Cursor.new(args_json)
+    let res: Option<str> = try {
+        c.opt_str(key)?
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+    res
+}
+
+priv fn extract_path(args_json: str) -> str {
+    if opt_str_field(args_json, "path") is .Some(v) {
+        return v
+    }
+    if opt_str_field(args_json, "root") is .Some(v) {
+        return v
+    }
+    ""
+}
+
+pub fn infer_access(tool_name: str, args_json: str) -> tia_core.ResourceAccess {
+    let path: str = extract_path(args_json)
+    if tool_name == "read" || tool_name == "grep" || tool_name == "find" {
+        return .ReadPath { path: path }
+    }
+    if tool_name == "write" || tool_name == "edit" {
+        return .WritePath { path: path }
+    }
+    if tool_name == "bash" {
+        return .Barrier
+    }
+    .Pure
+}
+
+priv fn arg_str(args_json: str, key: str, fallback: str) -> str fails { ToolError } {
+    let c: std.json.Cursor = std.json.Cursor.new(args_json)
+    let res: Option<str> = try {
+        c.opt_str(key)?
+    } catch {
+        std.json.Bad { .. } => fail .InvalidArgs { detail: "invalid JSON arguments" },
+    }
+    if res is .Some(v) {
+        return v
+    }
+    fallback.clone()
+}
+
+priv fn arg_u64(args_json: str, key: str, fallback: u64) -> u64 fails { ToolError } {
+    let c: std.json.Cursor = std.json.Cursor.new(args_json)
+    let res: Option<u64> = try {
+        c.opt_u64(key)?
+    } catch {
+        std.json.Bad { .. } => fail .InvalidArgs { detail: "invalid JSON arguments" },
+    }
+    if res is .Some(v) {
+        return v
+    }
+    fallback
+}
+
+priv fn jval_get(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    match v {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                if keys[i] == key {
+                    return .Some(values[i].clone())
+                }
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+priv fn parse_one_hunk_val(v: std.json.Value) -> tia_core.PatchHunk fails { ToolError } {
+    let .Some(old_v) = jval_get(v, "old_text") else {
+        fail .InvalidArgs { detail: "hunk requires old_text" }
+    }
+    let .Some(old_text) = old_v.as_str() else {
+        fail .InvalidArgs { detail: "hunk old_text must be string" }
+    }
+    let .Some(new_v) = jval_get(v, "new_text") else {
+        fail .InvalidArgs { detail: "hunk requires new_text" }
+    }
+    let .Some(new_text) = new_v.as_str() else {
+        fail .InvalidArgs { detail: "hunk new_text must be string" }
+    }
+    let replace_all: bool = match jval_get(v, "replace_all") {
+        .Some(rv) => rv.as_bool() ?? false,
+        .None => false,
+    }
+    tia_core.PatchHunk { old_text: old_text, new_text: new_text, replace_all: replace_all }
+}
+
+priv fn parse_hunks(args_json: str) -> Vec<tia_core.PatchHunk> fails { ToolError } {
+    let root: std.json.Value = try {
+        std.json.Value.parse(args_json)?
+    } catch {
+        std.json.Bad { .. } => fail .InvalidArgs { detail: "invalid JSON arguments for edit" },
+    }
+    match jval_get(root, "hunks") {
+        .Some(hv) => {
+            match hv {
+                .List { items } => {
+                    let out: Vec<tia_core.PatchHunk> = Vec.new<tia_core.PatchHunk>()
+                    for i in 0..items.len() {
+                        out.push(parse_one_hunk_val(items[i])?)
+                    }
+                    if out.is_empty() {
+                        fail .InvalidArgs { detail: "edit requires at least one hunk" }
+                    }
+                    return out
+                },
+                _ => fail .InvalidArgs { detail: "hunks must be a JSON array" },
+            }
+        },
+        .None => (),
+    }
+    // Single-hunk shorthand: { path, old_text, new_text, replace_all? }
+    let single: tia_core.PatchHunk = parse_one_hunk_val(root)?
+    let out: Vec<tia_core.PatchHunk> = [single]
+    out
+}
+
+priv fn dispatch_builtin(
+    reg: ToolRegistry,
+    call: tia_core.ToolCall,
+) -> tia_core.ToolResult needs { std.sys.Fs, std.sys.Process } fails { ToolError } {
+    let cap_opt: Option<tia_core.Capability> = required_cap_of(reg, call.name)
+    let .Some(cap) = cap_opt else {
+        fail .InvalidArgs { detail: "unknown tool: ${call.name}" }
+    }
+    if !cap_allowed(reg, cap) {
+        fail .CapabilityDenied { cap: cap_name(cap) }
+    }
+    if call.name == "read" {
+        let path: str = arg_str(call.arguments_json, "path", "")?
+        if path.is_empty() {
+            fail .InvalidArgs { detail: "read requires path" }
+        }
+        let start_line: u64 = arg_u64(call.arguments_json, "start_line", 1u64)?
+        let max_lines: u64 = arg_u64(call.arguments_json, "max_lines", 200u64)?
+        let output: str = read_file_windowed(path, start_line, max_lines)?
+        return tia_core.ToolResult {
+            call_id: call.id.clone(),
+            tool_name: call.name.clone(),
+            output: output,
+            is_error: false,
+            truncated: false,
+            elapsed_ms: 0u64,
+        }
+    }
+    if call.name == "write" {
+        let path: str = arg_str(call.arguments_json, "path", "")?
+        if path.is_empty() {
+            fail .InvalidArgs { detail: "write requires path" }
+        }
+        let content: str = arg_str(call.arguments_json, "content", "")?
+        let output: str = write_file_checked(path, content)?
+        return tia_core.ToolResult {
+            call_id: call.id.clone(),
+            tool_name: call.name.clone(),
+            output: output,
+            is_error: false,
+            truncated: false,
+            elapsed_ms: 0u64,
+        }
+    }
+    if call.name == "edit" {
+        let path: str = arg_str(call.arguments_json, "path", "")?
+        if path.is_empty() {
+            fail .InvalidArgs { detail: "edit requires path" }
+        }
+        let hunks: Vec<tia_core.PatchHunk> = parse_hunks(call.arguments_json)?
+        let outcome: PatchOutcome = edit_file_patched(path, hunks)?
+        let output: str = if outcome.unified_diff.is_empty() {
+            "no changes".clone()
+        } else {
+            outcome.unified_diff.clone()
+        }
+        return tia_core.ToolResult {
+            call_id: call.id.clone(),
+            tool_name: call.name.clone(),
+            output: output,
+            is_error: false,
+            truncated: false,
+            elapsed_ms: 0u64,
+        }
+    }
+    if call.name == "grep" {
+        let pattern: str = arg_str(call.arguments_json, "pattern", "")?
+        if pattern.is_empty() {
+            fail .InvalidArgs { detail: "grep requires pattern" }
+        }
+        let root0: str = arg_str(call.arguments_json, "root", "")?
+        let root: str = if root0.is_empty() {
+            arg_str(call.arguments_json, "path", ".")?
+        } else {
+            root0
+        }
+        let max_matches: u64 = arg_u64(call.arguments_json, "max_matches", 100u64)?
+        let output: str = grep_files(root, pattern, max_matches)?
+        return tia_core.ToolResult {
+            call_id: call.id.clone(),
+            tool_name: call.name.clone(),
+            output: output,
+            is_error: false,
+            truncated: false,
+            elapsed_ms: 0u64,
+        }
+    }
+    if call.name == "find" {
+        let query: str = arg_str(call.arguments_json, "query", "")?
+        let root0: str = arg_str(call.arguments_json, "root", "")?
+        let root: str = if root0.is_empty() {
+            arg_str(call.arguments_json, "path", ".")?
+        } else {
+            root0
+        }
+        let max_results: u64 = arg_u64(call.arguments_json, "max_results", 50u64)?
+        let paths: Vec<str> = find_files(root, query, max_results)?
+        let output: str = std.text.join(paths, "\n")
+        return tia_core.ToolResult {
+            call_id: call.id.clone(),
+            tool_name: call.name.clone(),
+            output: output,
+            is_error: false,
+            truncated: false,
+            elapsed_ms: 0u64,
+        }
+    }
+    if call.name == "bash" {
+        let command: str = arg_str(call.arguments_json, "command", "")?
+        if command.is_empty() {
+            fail .InvalidArgs { detail: "bash requires command" }
+        }
+        let max_output_bytes: u64 = arg_u64(call.arguments_json, "max_output_bytes", 65536u64)?
+        let res: ShellResult = run_shell(command, max_output_bytes)?
+        let output: str = ""
+        if !res.stdout.is_empty() {
+            output.push(res.stdout)
+        }
+        if !res.stderr.is_empty() {
+            if !output.is_empty() {
+                output.push("\n")
+            }
+            output.push(res.stderr)
+        }
+        return tia_core.ToolResult {
+            call_id: call.id.clone(),
+            tool_name: call.name.clone(),
+            output: output,
+            is_error: res.exit_code != 0i64,
+            truncated: res.truncated,
+            elapsed_ms: 0u64,
+        }
+    }
+    fail .InvalidArgs { detail: "unknown tool: ${call.name}" }
+}
+
+pub fn execute_builtin(
+    reg: ToolRegistry,
+    call: tia_core.ToolCall,
+) -> tia_core.ToolResult needs { std.sys.Fs, std.sys.Process } {
+    let result: tia_core.ToolResult = try {
+        dispatch_builtin(reg, call)?
+    } catch {
+        ToolError.CapabilityDenied { cap } => tia_core.ToolResult {
+            call_id: call.id.clone(),
+            tool_name: call.name.clone(),
+            output: "capability denied: $cap",
+            is_error: true,
+            truncated: false,
+            elapsed_ms: 0u64,
+        },
+        e => tia_core.ToolResult {
+            call_id: call.id.clone(),
+            tool_name: call.name.clone(),
+            output: "error: $e",
+            is_error: true,
+            truncated: false,
+            elapsed_ms: 0u64,
+        },
+    }
+    result
+}

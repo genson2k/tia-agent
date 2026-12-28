@@ -1,0 +1,47 @@
+.blood/pkgs/5f602ff9debc358569a8d9d26fd765a47674c4b64efd12f00ae1642404b715f0/fuzzy.blood:
+  pub struct ByteSpan
+  pub enum CaseFold
+  pub enum CaseMode
+  impl Eq for fuzzy.ByteSpan
+  impl Eq for fuzzy.CaseFold
+  pub struct Match
+  pub enum MatchGoal
+  pub struct Matcher
+  pub fn Matcher.match_indices(mut m: Matcher, needle: [u8], hay: [u8]) -> Option<Match>
+  pub fn Matcher.match_indices_folded_into( mut m: Matcher, needle: [u8], hay: [u8], fold: CaseFold, mut out: Vec<u64>, ) -> Option<i64>
+  pub fn Matcher.new(mode: CaseMode) -> Matcher
+  pub fn Matcher.scan_ascii_records( mut m: Matcher, needle: [u8], text: [u8], pos0: u64, stop0: u64, sep: u8, fold: CaseFold, goal: MatchGoal, skip_byte: u8, skip_flags: u8, max_hits: u64, mut out: Vec<ScanHit>, ) -> u64
+  pub fn Matcher.score_ascii_from(mut m: Matcher, needle: [u8], hay: [u8], fold: CaseFold, first: u64) -> Option<i64>
+  pub fn Matcher.score_ascii_window( mut m: Matcher, needle: [u8], text: [u8], start: u64, end: u64, fold: CaseFold, goal: MatchGoal, ) -> Option<i64> requires start <= end && end <= text.len && start + 64 <= text.len && end - start < 64
+  pub fn Matcher.score_only(mut m: Matcher, needle: [u8], hay: [u8]) -> Option<i64>
+  pub fn Matcher.score_only_folded(mut m: Matcher, needle: [u8], hay: [u8], fold: CaseFold) -> Option<i64>
+  pub struct Ranked
+  pub struct ScanHit
+  impl Show for fuzzy.CaseFold
+  pub fn boundary_after_u8(prev: u8, cur: u8) -> u8
+  pub fn byte_skip_rank(b: u8, fold: CaseFold) -> u8
+  pub fn fold_of(mode: CaseMode, needle: [u8]) -> CaseFold
+  pub fn has_ascii_sk(s: [u8]) -> bool
+  pub fn is_subseq(needle: [u8], hay: [u8], fold: CaseFold) -> bool
+  pub fn line_start_back(text: [u8], floor: u64, hit: u64, sep: u8) -> u64
+  pub fn non_ascii_folds(s: [u8], at: u64) -> bool
+  pub fn requires_non_ascii(s: [u8], fold: CaseFold) -> bool
+.blood/pkgs/5f602ff9debc358569a8d9d26fd765a47674c4b64efd12f00ae1642404b715f0/fuzzy_query.blood:
+  pub enum Anchor
+  pub struct AnchorSlot
+  pub fn AnchorSlot.new(needle: [u8], fold: CaseFold) -> AnchorSlot
+  impl Eq for fuzzy.QueryMode
+  impl Eq for fuzzy.QueryToken
+  pub fn Matcher.anchored_score(mut m: Matcher, slot: AnchorSlot, line: [u8], anchor: Anchor) -> Option<i64>
+  pub fn Matcher.anchored_span(mut m: Matcher, slot: AnchorSlot, line: [u8], anchor: Anchor) -> Option<ByteSpan>
+  pub fn Matcher.rank_lines(mut m: Matcher, query: str, lines: [str], limit: u64, mode: QueryMode) -> Vec<Ranked>
+  pub enum QueryMode
+  pub struct QueryToken
+  impl Show for fuzzy.QueryMode
+  pub struct Term
+  pub enum TermKind
+  pub fn anchored(needle: str, line: str, mode: CaseMode, anchor: Anchor) -> Option<i64>
+  pub fn exact_at(needle: str, line: str, mode: CaseMode) -> Option<u64>
+  pub fn next_query_token(query: str, at: u64) -> Option<QueryToken>
+  pub fn parse_query_token(query: str, tok: QueryToken, mode: QueryMode) -> Option<Term>
+  pub fn parse_terms(query: str, mode: QueryMode) -> Vec<Term>

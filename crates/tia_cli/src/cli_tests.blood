@@ -1,0 +1,299 @@
+namespace tia_cli
+
+// ============================================================================
+// End-to-end deterministic CLI tests (MemFs + Scripted/Mock LLM, zero network)
+// ============================================================================
+
+const EXAMPLE_AUDIT_LUA: str = r#"tia_log("audit-plugin", "Loading Cyber-Neon Audit & Productivity Plugin v0.1")
+
+tia_register_tool(
+    "word_stats",
+    "Count lines, words, and approximate tokens in a text snippet",
+    '{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}'
+)
+
+tia_register_command("audit", "Show session tool audit counters tracked by Lua plugin")
+
+tia_register_hook("before_tool")
+tia_register_hook("after_tool")
+
+function on_tool_call(name, args_json)
+    if name == "word_stats" then
+        local lines = 1
+        for _ in string.gmatch(args_json, "\n") do
+            lines = lines + 1
+        end
+        local words = 0
+        for _ in string.gmatch(args_json, "%S+") do
+            words = words + 1
+        end
+        local chars = string.len(args_json)
+        local est_tokens = math.floor((chars + 3) / 4)
+        return "lines=" .. tostring(lines) .. " words=" .. tostring(words) .. " chars=" .. tostring(chars) .. " est_tokens=" .. tostring(est_tokens)
+    end
+    return "unknown tool: " .. tostring(name)
+end
+
+function on_hook(event, payload)
+    if event == "before_tool" then
+        if string.find(payload, "rm -rf /", 1, true) then
+            tia_log("audit-plugin", "Blocked catastrophic rm -rf / command!")
+            return "deny:Blocked by audit-plugin safety policy (catastrophic delete)"
+        end
+        local count = tonumber(tia_kv_get("tool_calls") or "0") or 0
+        tia_kv_set("tool_calls", tostring(count + 1))
+        return "allow"
+    elseif event == "after_tool" then
+        local done = tonumber(tia_kv_get("tool_done") or "0") or 0
+        tia_kv_set("tool_done", tostring(done + 1))
+        return "ok"
+    end
+    return "ok"
+end
+
+function on_command(cmd, arg)
+    if cmd == "audit" then
+        local calls = tia_kv_get("tool_calls") or "0"
+        local done = tia_kv_get("tool_done") or "0"
+        return "Audit stats: started=" .. calls .. " completed=" .. done
+    end
+    return "unknown command"
+end"#
+
+priv fn test_config() -> RuntimeConfig {
+    RuntimeConfig {
+        system_prompt: "You are TIA test runtime.",
+        provider: tia_llm.ProviderConfig {
+            protocol: tia_llm.WireProtocol.Mock,
+            base_url: "",
+            api_key: "",
+            model: "test-model",
+            max_tokens: 256u64,
+            temperature_milli: 0u64,
+        },
+        budget: tia_core.BudgetConfig {
+            max_tokens: 100000u64,
+            reserve_output_tokens: 1000u64,
+            decay_lambda: 0.05,
+            head_lines: 10u64,
+            tail_lines: 10u64,
+        },
+        max_tool_rounds: 4u64,
+        plugin_max_steps: 200000u64,
+    }
+}
+
+test "full multi-turn turn executes parallel tools, patches MemFs, runs Lua tool, and vetoes rm -rf /" {
+    let calls: Vec<tia_core.ToolCall> = []
+    calls.push(tia_core.ToolCall {
+        id: "call_write",
+        name: "write",
+        arguments_json: r#"{"path":"/notes.txt","content":"alpha\nbeta\n"}"#,
+        access: tia_core.ResourceAccess.Pure,
+    })
+    calls.push(tia_core.ToolCall {
+        id: "call_edit",
+        name: "edit",
+        arguments_json: r#"{"path":"/notes.txt","hunks":[{"old_text":"beta","new_text":"BETA","replace_all":false}]}"#,
+        access: tia_core.ResourceAccess.Pure,
+    })
+    calls.push(tia_core.ToolCall {
+        id: "call_stats",
+        name: "word_stats",
+        arguments_json: r#"{"text":"hello world"}"#,
+        access: tia_core.ResourceAccess.Pure,
+    })
+    calls.push(tia_core.ToolCall {
+        id: "call_bash",
+        name: "bash",
+        arguments_json: r#"{"command":"rm -rf /"}"#,
+        access: tia_core.ResourceAccess.Pure,
+    })
+    let resp1: tia_llm.LlmResponse = tia_llm.LlmResponse {
+        text: "",
+        thinking: "",
+        tool_calls: calls,
+        usage: tia_core.Usage {
+            input_tokens: 10u64,
+            output_tokens: 5u64,
+            cached_tokens: 0u64,
+            thinking_tokens: 0u64,
+        },
+        finish_reason: "tool_calls",
+    }
+    let resp2: tia_llm.LlmResponse = tia_llm.LlmResponse {
+        text: "Patched /notes.txt and counted words; dangerous command blocked.",
+        thinking: "",
+        tool_calls: [],
+        usage: tia_core.Usage {
+            input_tokens: 20u64,
+            output_tokens: 8u64,
+            cached_tokens: 0u64,
+            thinking_tokens: 0u64,
+        },
+        finish_reason: "stop",
+    }
+
+    provide { std.sys.MemFs, std.sys.Process.Test, tia_llm.LlmProvider.Scripted([resp1, resp2]) } {
+        let cfg: RuntimeConfig = test_config()
+        let rt: AgentRuntime = AgentRuntime.new(move cfg)?
+        defer rt.close()
+        load_lua_plugin(mut rt, "audit-plugin", EXAMPLE_AUDIT_LUA)?
+
+        let report: TurnReport = run_turn(mut rt, "patch notes and count words")
+        assert report.final_phase == tia_core.AgentPhase.Settled
+        assert report.reply.contains("Patched /notes.txt")
+        assert report.waves_executed == 3u64
+        assert report.tool_calls_executed == 3u64
+        assert report.tool_calls_denied == 1u64
+        assert report.usage.input_tokens == 30u64
+        assert report.usage.output_tokens == 13u64
+        assert std.sys.Fs.read_text("/notes.txt")? == "alpha\nBETA\n"
+
+        let events: Vec<tia_dynamic.EventRecord> = rt.bus.recent(0u64)
+        let saw_write: bool = false
+        let saw_edit: bool = false
+        let saw_word: bool = false
+        let saw_denied: bool = false
+        for rec in events {
+            match rec.event {
+                .ToolCompleted { result } => {
+                    if result.tool_name == "write" && !result.is_error {
+                        saw_write = result.output.contains("wrote")
+                    } else if result.tool_name == "edit" && !result.is_error {
+                        saw_edit = result.output.contains("+BETA")
+                    } else if result.tool_name == "word_stats" && !result.is_error {
+                        saw_word = result.output.contains("words=")
+                    } else if result.tool_name == "bash" && result.is_error {
+                        saw_denied = result.output.contains("Blocked by audit-plugin")
+                    }
+                },
+                _ => (),
+            }
+        }
+        assert saw_write
+        assert saw_edit
+        assert saw_word
+        assert saw_denied
+        assert rt.bus.topic_count("ToolCompleted") == 4u64
+        assert rt.bus.topic_count("WaveStarted") == 3u64
+
+        let audit: str = handle_slash_command(mut rt, "/audit") ?? ""
+        assert audit.contains("Audit stats: started=3 completed=3")
+    }
+}
+
+test "slash commands: branch, checkout, branches, tools, skills, and Lua /audit" {
+    provide { std.sys.MemFs, std.sys.Process.Test, tia_llm.LlmProvider.Mock } {
+        let cfg: RuntimeConfig = test_config()
+        let rt: AgentRuntime = AgentRuntime.new(move cfg)?
+        defer rt.close()
+        load_lua_plugin(mut rt, "audit-plugin", EXAMPLE_AUDIT_LUA)?
+        load_skill(
+            mut rt,
+            "skills/security/SKILL.md",
+            "---\nname: security-audit\ndescription: Audit shell commands for dangerous deletes\ntriggers: [audit, security, rm]\n---\n# Security Audit\nAlways inspect shell commands before execution.",
+        )
+
+        let _ = tia_core.append(
+            mut rt.dag,
+            tia_core.message_text(tia_core.Role.User, "seed", false),
+            0u64,
+        )
+
+        let branched: str = handle_slash_command(mut rt, "/branch feature") ?? ""
+        assert branched.contains("feature")
+        let listed: str = handle_slash_command(mut rt, "/branches") ?? ""
+        assert listed.contains("main")
+        assert listed.contains("feature")
+        let checked: str = handle_slash_command(mut rt, "/checkout main") ?? ""
+        assert checked.contains("main")
+        assert rt.bus.topic_count("BranchSwitched") == 1u64
+
+        let tools_out: str = handle_slash_command(mut rt, "/tools") ?? ""
+        assert tools_out.contains("read [builtin]")
+        assert tools_out.contains("write [builtin]")
+        assert tools_out.contains("word_stats [lua]")
+
+        let skills_out: str = handle_slash_command(mut rt, "/skills security") ?? ""
+        assert skills_out.contains("security-audit")
+
+        let audit_out: str = handle_slash_command(mut rt, "/audit") ?? ""
+        assert audit_out.contains("Audit stats")
+
+        let report: TurnReport = run_turn(mut rt, "/branches")
+        assert report.final_phase == tia_core.AgentPhase.Settled
+        assert report.reply.contains("main")
+        assert report.waves_executed == 0u64
+        assert report.tool_calls_executed == 0u64
+    }
+}
+
+test "NDJSON RPC sequence: load_plugin, prompt, branch, status, quit" {
+    provide { std.sys.MemFs, std.sys.Process.Test, tia_llm.LlmProvider.Mock } {
+        let cfg: RuntimeConfig = test_config()
+        let rt: AgentRuntime = AgentRuntime.new(move cfg)?
+        defer rt.close()
+
+        let w = std.json.Writer.new()
+        w.begin_object()
+        w.field_str("cmd", "load_plugin")
+        w.field_str("name", "audit-plugin")
+        w.field_str("source", EXAMPLE_AUDIT_LUA)
+        w.end_object()
+        let load_line: str = w.finish()
+
+        let (r_load, q_load): (str, bool) = handle_rpc_line(mut rt, load_line)
+        assert !q_load
+        assert r_load.contains("\"ok\":true")
+        assert r_load.contains("\"tools\":1")
+
+        let (r_prompt, q_prompt): (str, bool) = handle_rpc_line(
+            mut rt,
+            "{\"cmd\":\"prompt\",\"text\":\"hello swarm\"}",
+        )
+        assert !q_prompt
+        assert r_prompt.contains("\"ok\":true")
+        assert r_prompt.contains("mock: hello swarm")
+        assert r_prompt.contains("\"waves_executed\":0")
+
+        let (r_branch, q_branch): (str, bool) = handle_rpc_line(
+            mut rt,
+            "{\"cmd\":\"branch\",\"name\":\"swarm\"}",
+        )
+        assert !q_branch
+        assert r_branch.contains("\"ok\":true")
+        assert r_branch.contains("\"active_branch\":\"swarm\"")
+
+        let (r_status, q_status): (str, bool) = handle_rpc_line(mut rt, "{\"cmd\":\"status\"}")
+        assert !q_status
+        assert r_status.contains("\"ok\":true")
+        assert r_status.contains("\"active_branch\":\"swarm\"")
+        assert r_status.contains("\"node_count\":2")
+        assert r_status.contains("\"tool_count\":7")
+
+        let (r_quit, q_quit): (str, bool) = handle_rpc_line(mut rt, "{\"cmd\":\"quit\"}")
+        assert q_quit
+        assert r_quit.contains("\"ok\":true")
+        assert r_quit.contains("\"bye\":true")
+
+        let (r_bad, q_bad): (str, bool) = handle_rpc_line(mut rt, "{not json")
+        assert !q_bad
+        assert r_bad.contains("\"ok\":false")
+
+        let (r_unknown, q_unknown): (str, bool) = handle_rpc_line(mut rt, "{\"cmd\":\"nope\"}")
+        assert !q_unknown
+        assert r_unknown.contains("\"ok\":false")
+    }
+}
+
+test "--demo TUI spring-animated snapshot renders header, diff, drawer, and footer" {
+    let snap: str = demo_snapshot()
+    assert snap.contains("TIA")
+    assert snap.contains("tia-sonnet-4.5")
+    assert snap.contains("feat/neon-tui")
+    assert snap.contains("BRANCHES")
+    assert snap.contains("+ if overlaps(span, prev)")
+    assert snap.contains("Ctrl+K Palette")
+    assert snap.contains("q Quit")
+}

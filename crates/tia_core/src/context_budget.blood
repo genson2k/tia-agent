@@ -1,0 +1,306 @@
+namespace tia_core
+
+// ============================================================================
+// Token-Weighted Context Budget & Ring-Buffer Truncator (caps: [])
+// ============================================================================
+
+@derive(Copy, Eq, Show)
+pub struct BudgetConfig {
+    pub max_tokens: u64,
+    pub reserve_output_tokens: u64,
+    pub decay_lambda: f64,
+    pub head_lines: u64,
+    pub tail_lines: u64,
+}
+
+@derive(Eq, Show)
+pub struct CompactionPlan {
+    pub kept_node_ids: Vec<u64>,
+    pub dropped_node_ids: Vec<u64>,
+    pub before_tokens: u64,
+    pub after_tokens: u64,
+    pub skeletonized_count: u64,
+}
+
+/// Keep the first `head_lines` and last `tail_lines` lines, inserting an explicit
+/// omission banner when lines are removed. Returns `(text, was_truncated)`.
+pub fn skeletonize_output(text: str, head_lines: u64, tail_lines: u64) -> (str, bool) {
+    let lines: Vec<str> = text.lines()
+    let n: u64 = lines.len()
+    if n <= head_lines.saturating_add(tail_lines) {
+        return (text.clone(), false)
+    }
+    let omitted: u64 = n - head_lines - tail_lines
+    let omitted_bytes: u64 = 0u64
+    for i in head_lines..(n - tail_lines) {
+        omitted_bytes = omitted_bytes + lines[i].len() + 1u64
+    }
+    let out_lines: Vec<str> = []
+    for i in 0..head_lines {
+        out_lines.push(lines[i].clone())
+    }
+    out_lines.push("... [omitted ${omitted} lines / ${omitted_bytes} bytes] ...")
+    for i in (n - tail_lines)..n {
+        out_lines.push(lines[i].clone())
+    }
+    let joined: str = std.text.join(out_lines, "\n")
+    (joined, true)
+}
+
+pub fn score_node(node: SessionNode, head_depth: u64, decay_lambda: f64) -> f64 {
+    let weight: f64 = match node.message.role {
+        .System => 8.0,
+        .User => 4.0,
+        .Assistant => 2.0,
+        .Tool => 1.0,
+    }
+    let age: u64 = if head_depth > node.depth { head_depth - node.depth } else { 0u64 }
+    let decay: f64 = 1.0 / (1.0 + decay_lambda * age.to_f64())
+    let s: f64 = weight * decay
+    let pinned_bonus: bool = node.message.pinned || match node.message.role {
+        .System => true,
+        _ => false,
+    }
+    if pinned_bonus {
+        s = s + 100.0
+    }
+    s
+}
+
+priv fn estimate_parts_tokens(parts: Vec<ContentPart>) -> u64 {
+    let total: u64 = 0u64
+    for p in parts {
+        match p {
+            .Text { text } => total = total + estimate_tokens(text),
+            .Thinking { text } => total = total + estimate_tokens(text),
+            .ToolUse { call } => total = total + estimate_tokens(call.name) + estimate_tokens(call.arguments_json),
+            .ToolOutput { result } => total = total + estimate_tokens(result.output),
+        }
+    }
+    total
+}
+
+priv fn skeletonize_message(m: Message, head_lines: u64, tail_lines: u64) -> (Message, bool) {
+    let new_parts: Vec<ContentPart> = []
+    let changed: bool = false
+    for p in m.parts {
+        match p {
+            .Text { text } => new_parts.push(.Text { text: text.clone() }),
+            .Thinking { text } => new_parts.push(.Thinking { text: text.clone() }),
+            .ToolUse { call } => {
+                let nc: ToolCall = ToolCall {
+                    id: call.id.clone(),
+                    name: call.name.clone(),
+                    arguments_json: call.arguments_json.clone(),
+                    access: call.access.clone(),
+                }
+                new_parts.push(.ToolUse { call: nc })
+            },
+            .ToolOutput { result } => {
+                let (skel, did): (str, bool) = skeletonize_output(result.output, head_lines, tail_lines)
+                if did {
+                    changed = true
+                }
+                let nr: ToolResult = ToolResult {
+                    call_id: result.call_id.clone(),
+                    tool_name: result.tool_name.clone(),
+                    output: skel,
+                    is_error: result.is_error,
+                    truncated: result.truncated || did,
+                    elapsed_ms: result.elapsed_ms,
+                }
+                new_parts.push(.ToolOutput { result: nr })
+            },
+        }
+    }
+    let est: u64 = if changed {
+        estimate_parts_tokens(new_parts)
+    } else {
+        m.estimated_tokens
+    }
+    let nm: Message = Message {
+        role: m.role,
+        parts: move new_parts,
+        pinned: m.pinned,
+        estimated_tokens: est,
+    }
+    (nm, changed)
+}
+
+pub fn plan_context(lineage: [SessionNode], cfg: BudgetConfig) -> (Vec<Message>, CompactionPlan) {
+    let n: u64 = lineage.len()
+    let ids: Vec<u64> = []
+    let messages: Vec<Message> = []
+    let before_tokens: u64 = 0u64
+    for i in 0..n {
+        ids.push(lineage[i].id)
+        before_tokens = before_tokens + lineage[i].message.estimated_tokens
+        messages.push(lineage[i].message.clone())
+    }
+    let limit: u64 = if cfg.max_tokens > cfg.reserve_output_tokens {
+        cfg.max_tokens - cfg.reserve_output_tokens
+    } else {
+        0u64
+    }
+
+    let mandatory: Vec<bool> = []
+    let last_user: Option<u64> = .None
+    for i in 0..n {
+        let role: Role = lineage[i].message.role
+        match role {
+            .User => last_user = .Some(i),
+            _ => (),
+        }
+        let is_sys: bool = match role {
+            .System => true,
+            _ => false,
+        }
+        let pin: bool = lineage[i].message.pinned || is_sys
+        mandatory.push(pin)
+    }
+    match last_user {
+        .Some(ui) => mandatory[ui] = true,
+        .None => (),
+    }
+
+    let total: u64 = before_tokens
+    if total <= limit {
+        let plan: CompactionPlan = CompactionPlan {
+            kept_node_ids: ids.clone(),
+            dropped_node_ids: Vec.new<u64>(),
+            before_tokens,
+            after_tokens: total,
+            skeletonized_count: 0u64,
+        }
+        return (messages, plan)
+    }
+
+    // Progressive skeletonization of large tool outputs first.
+    let skel_flag: Vec<bool> = []
+    for _ in 0..n { skel_flag.push(false) }
+    let considered: Vec<bool> = []
+    for _ in 0..n { considered.push(false) }
+    let skeletonized_count: u64 = 0u64
+
+    while total > limit {
+        let best: Option<u64> = .None
+        let best_tokens: u64 = 0u64
+        for i in 0..n {
+            if !considered[i] && !mandatory[i] {
+                let has_tool: bool = false
+                for p in lineage[i].message.parts {
+                    match p {
+                        .ToolOutput { .. } => has_tool = true,
+                        _ => (),
+                    }
+                }
+                if has_tool {
+                    let toks: u64 = messages[i].estimated_tokens
+                    if best is .None || toks > best_tokens {
+                        best = .Some(i)
+                        best_tokens = toks
+                    }
+                }
+            }
+        }
+        match best {
+            .Some(idx) => {
+                considered[idx] = true
+                let old_toks: u64 = messages[idx].estimated_tokens
+                let (nm, did): (Message, bool) = skeletonize_message(messages[idx], cfg.head_lines, cfg.tail_lines)
+                if did {
+                    let new_toks: u64 = nm.estimated_tokens
+                    messages[idx] = nm
+                    total = total - old_toks + new_toks
+                    skel_flag[idx] = true
+                    skeletonized_count = skeletonized_count + 1u64
+                }
+            },
+            .None => break (),
+        }
+    }
+
+    if total <= limit {
+        let final_messages: Vec<Message> = []
+        let final_skel: u64 = 0u64
+        for i in 0..n {
+            final_messages.push(messages[i].clone())
+            if skel_flag[i] {
+                final_skel = final_skel + 1u64
+            }
+        }
+        let plan: CompactionPlan = CompactionPlan {
+            kept_node_ids: ids.clone(),
+            dropped_node_ids: Vec.new<u64>(),
+            before_tokens,
+            after_tokens: total,
+            skeletonized_count: final_skel,
+        }
+        return (final_messages, plan)
+    }
+
+    // Utility-knapsack selection: mandatory nodes always kept, then highest utility first.
+    let selected: Vec<bool> = []
+    for _ in 0..n { selected.push(false) }
+    let kept_tokens: u64 = 0u64
+    for i in 0..n {
+        if mandatory[i] {
+            selected[i] = true
+            kept_tokens = kept_tokens + messages[i].estimated_tokens
+        }
+    }
+    let head_depth: u64 = if n > 0u64 { lineage[n - 1u64].depth } else { 0u64 }
+    let scores: Vec<f64> = []
+    for i in 0..n {
+        scores.push(score_node(lineage[i], head_depth, cfg.decay_lambda))
+    }
+    let picked: Vec<bool> = []
+    for _ in 0..n { picked.push(false) }
+    loop {
+        let best: Option<u64> = .None
+        let best_score: f64 = 0.0
+        for i in 0..n {
+            if !selected[i] && !picked[i] {
+                if best is .None || scores[i] > best_score {
+                    best = .Some(i)
+                    best_score = scores[i]
+                }
+            }
+        }
+        match best {
+            .Some(idx) => {
+                picked[idx] = true
+                let toks: u64 = messages[idx].estimated_tokens
+                if kept_tokens + toks <= limit {
+                    selected[idx] = true
+                    kept_tokens = kept_tokens + toks
+                }
+            },
+            .None => break (),
+        }
+    }
+
+    let final_messages: Vec<Message> = []
+    let kept_ids: Vec<u64> = []
+    let dropped_ids: Vec<u64> = []
+    let final_skel: u64 = 0u64
+    for i in 0..n {
+        if selected[i] {
+            final_messages.push(messages[i].clone())
+            kept_ids.push(ids[i])
+            if skel_flag[i] {
+                final_skel = final_skel + 1u64
+            }
+        } else {
+            dropped_ids.push(ids[i])
+        }
+    }
+    let plan: CompactionPlan = CompactionPlan {
+        kept_node_ids: kept_ids,
+        dropped_node_ids: dropped_ids,
+        before_tokens,
+        after_tokens: kept_tokens,
+        skeletonized_count: final_skel,
+    }
+    (final_messages, plan)
+}

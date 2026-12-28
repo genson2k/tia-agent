@@ -1,0 +1,199 @@
+namespace tia_core
+
+// ============================================================================
+// TIA-Agent Core Domain Types (caps: [] — pure, zero I/O, zero FFI)
+// ============================================================================
+
+/// Conversation participant role.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Role {
+    System,
+    User,
+    Assistant,
+    Tool,
+}
+
+/// Capability classes declared by tools and enforced by the runtime.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Capability {
+    Pure,
+    FsRead,
+    FsWrite,
+    ProcessExec,
+    Network,
+    PluginSandbox,
+}
+
+/// Resource lock requirement declared by a tool call for DAG scheduling.
+@derive(Eq, Show, std.Json)
+pub enum ResourceAccess {
+    /// Zero shared state — can run concurrently with anything except a Barrier.
+    Pure,
+    /// Shared read lock on a canonical file/directory path.
+    ReadPath { path: str },
+    /// Exclusive write lock on a canonical file/directory path.
+    WritePath { path: str },
+    /// Global synchronization fence (e.g., arbitrary shell execution).
+    Barrier,
+}
+
+/// A structured tool invocation requested by the LLM.
+@derive(Eq, Show, std.Json)
+pub struct ToolCall {
+    pub id: str,
+    pub name: str,
+    pub arguments_json: str,
+    pub access: ResourceAccess,
+}
+
+/// The result of executing a single tool call.
+@derive(Eq, Show, std.Json)
+pub struct ToolResult {
+    pub call_id: str,
+    pub tool_name: str,
+    pub output: str,
+    pub is_error: bool,
+    pub truncated: bool,
+    pub elapsed_ms: u64,
+}
+
+/// Token usage and cost telemetry for a turn or session.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Usage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cached_tokens: u64,
+    pub thinking_tokens: u64,
+}
+
+pub fn usage_empty() -> Usage {
+    Usage { input_tokens: 0, output_tokens: 0, cached_tokens: 0, thinking_tokens: 0 }
+}
+
+pub fn usage_add(a: Usage, b: Usage) -> Usage {
+    Usage {
+        input_tokens: a.input_tokens + b.input_tokens,
+        output_tokens: a.output_tokens + b.output_tokens,
+        cached_tokens: a.cached_tokens + b.cached_tokens,
+        thinking_tokens: a.thinking_tokens + b.thinking_tokens,
+    }
+}
+
+pub fn usage_total(u: Usage) -> u64 {
+    u.input_tokens + u.output_tokens
+}
+
+/// Typed content part inside a message.
+@derive(Eq, Show, std.Json)
+pub enum ContentPart {
+    Text { text: str },
+    Thinking { text: str },
+    ToolUse { call: ToolCall },
+    ToolOutput { result: ToolResult },
+}
+
+/// A single turn/message in a conversation.
+@derive(Eq, Show, std.Json)
+pub struct Message {
+    pub role: Role,
+    pub parts: Vec<ContentPart>,
+    pub pinned: bool,
+    pub estimated_tokens: u64,
+}
+
+/// Fast UTF-8 byte/word heuristic token estimator (~3.6 chars/token for code).
+pub fn estimate_tokens(text: str) -> u64 {
+    let n = text.len()
+    if n == 0 {
+        0
+    } else {
+        (n + 3) / 4
+    }
+}
+
+pub fn message_text(role: Role, text: str, pinned: bool) -> Message {
+    let est = estimate_tokens(text)
+    let parts: Vec<ContentPart> = [.Text { text: text.clone() }]
+    Message { role, parts: move parts, pinned, estimated_tokens: est }
+}
+
+pub fn message_plain_text(m: Message) -> str {
+    let out = ""
+    for p in m.parts {
+        match p {
+            .Text { text } => {
+                if !out.is_empty() { out.push("\n") }
+                out.push(text)
+            }
+            .Thinking { text } => {
+                if !out.is_empty() { out.push("\n") }
+                out.push(text)
+            }
+            .ToolUse { call } => {
+                if !out.is_empty() { out.push("\n") }
+                out.push("[tool:${call.name}] ${call.arguments_json}")
+            }
+            .ToolOutput { result } => {
+                if !out.is_empty() { out.push("\n") }
+                out.push(result.output)
+            }
+        }
+    }
+    out
+}
+
+/// Streaming delta emitted by `tia_llm` and consumed by `AgentRuntime` / `tia_tui`.
+@derive(Eq, Show, std.Json)
+pub enum StreamDelta {
+    Text { delta: str },
+    Thinking { delta: str },
+    ToolCallStart { index: u64, id: str, name: str },
+    ToolCallArgsDelta { index: u64, args_delta: str },
+    UsageUpdate { usage: Usage },
+    Finish { reason: str },
+}
+
+/// Unified event stream across AgentRuntime, Lua plugins, EventBus, and Neon TUI.
+@derive(Eq, Show, std.Json)
+pub enum AgentEvent {
+    TurnStarted { turn_id: u64, prompt: str },
+    StreamChunk { delta: StreamDelta },
+    WaveStarted { wave_index: u64, call_count: u64 },
+    ToolStarted { call_id: str, tool_name: str },
+    ToolCompleted { result: ToolResult },
+    ContextCompacted { before_tokens: u64, after_tokens: u64, dropped_nodes: u64 },
+    BranchSwitched { branch_name: str, head_node: u64 },
+    PluginLog { plugin: str, message: str },
+    TurnSettled { turn_id: u64, usage: Usage },
+    TurnFailed { turn_id: u64, error: str },
+}
+
+/// Metadata describing a registered tool (built-in or Lua plugin).
+@derive(Eq, Show, std.Json)
+pub struct ToolSpec {
+    pub name: str,
+    pub description: str,
+    pub parameters_schema_json: str,
+    pub required_cap: Capability,
+    pub is_dynamic: bool,
+}
+
+/// Single edit hunk for the 3-tier atomic patch engine.
+@derive(Eq, Show, std.Json)
+pub struct PatchHunk {
+    pub old_text: str,
+    pub new_text: str,
+    pub replace_all: bool,
+}
+
+/// Diagnostic error shared across core algorithms.
+@derive(Eq, Show)
+pub enum CoreError {
+    NotFound { id: u64 },
+    BranchExists { name: str },
+    BranchNotFound { name: str },
+    InvalidTransition { from: str, event: str },
+    CycleDetected,
+    BudgetTooSmall { required: u64, limit: u64 },
+    MalformedJsonl { line: u64, detail: str },
+}

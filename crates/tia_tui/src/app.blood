@@ -1,0 +1,459 @@
+namespace tia_tui
+
+// ============================================================================
+// TEA Application State, Update, Input, and Runtime Wiring
+// ============================================================================
+
+/// Messages driving the Cyber-Neon TUI.
+@derive(Copy, Eq, Show)
+pub enum TuiMsg {
+    Tick { dt_ms: u64 },
+    ToggleDrawer,
+    TogglePalette,
+    NextPaletteItem,
+    PrevPaletteItem,
+    TriggerDemoStep,
+    DismissToast,
+    SwitchBranch { idx: u64 },
+    Quit,
+}
+
+/// Complete retained-frame TUI state.
+pub struct TuiState {
+    pub model_name: str,
+    pub active_branch: str,
+    pub branches: Vec<str>,
+    pub phase_label: str,
+    pub items: Vec<TimelineItem>,
+    pub commands: Vec<CommandEntry>,
+    pub palette_query: str,
+    pub palette_selected: u64,
+    pub drawer_open: bool,
+    pub palette_open: bool,
+    pub toast_text: str,
+    pub input_preview: str,
+    pub plugin_count: u64,
+    pub active_tools: u64,
+    pub context_ratio: f32,
+    pub motion: tia_motion.MotionState,
+    pub tok_counter: tia_motion.SmoothCounter,
+    pub pacer: tia_motion.StreamPacer,
+    pub stream_rendered: str,
+    pub demo_step: u64,
+}
+
+priv fn demo_commands() -> Vec<CommandEntry> {
+    let cmds: Vec<CommandEntry> = Vec.with_capacity<CommandEntry>(8u64)
+    cmds.push(CommandEntry {
+        name: "Toggle Drawer",
+        description: "Slide the branch and plugin inspector",
+        shortcut: "Ctrl+B",
+    })
+    cmds.push(CommandEntry {
+        name: "Switch Branch",
+        description: "Move the session head to another branch",
+        shortcut: "Ctrl+B",
+    })
+    cmds.push(CommandEntry {
+        name: "Trigger Demo Step",
+        description: "Replay diff reveal and tool wave animation",
+        shortcut: "d",
+    })
+    cmds.push(CommandEntry {
+        name: "Dismiss Toast",
+        description: "Slide the active toast notification out",
+        shortcut: "Esc",
+    })
+    cmds.push(CommandEntry {
+        name: "Quit",
+        description: "Exit the TIA-Agent Neon TUI",
+        shortcut: "q",
+    })
+    cmds
+}
+
+/// Construct a fresh, quiet TUI state for `model_name`.
+pub fn TuiState.new(model_name: str) -> TuiState {
+    let branches: Vec<str> = Vec.with_capacity<str>(4u64)
+    branches.push("main")
+    let items: Vec<TimelineItem> = Vec.with_capacity<TimelineItem>(8u64)
+    let cmds: Vec<CommandEntry> = demo_commands()
+    TuiState {
+        model_name: model_name.clone(),
+        active_branch: "main",
+        branches: move branches,
+        phase_label: "IDLE",
+        items: move items,
+        commands: move cmds,
+        palette_query: "",
+        palette_selected: 0u64,
+        drawer_open: false,
+        palette_open: false,
+        toast_text: "",
+        input_preview: "Ask TIA to patch, inspect, or orchestrate…",
+        plugin_count: 0u64,
+        active_tools: 0u64,
+        context_ratio: 0.0,
+        motion: tia_motion.MotionState.new(),
+        tok_counter: tia_motion.SmoothCounter.new(),
+        pacer: tia_motion.StreamPacer.new(),
+        stream_rendered: "",
+        demo_step: 0u64,
+    }
+}
+
+priv fn make_diff_item() -> TimelineItem {
+    let lines: Vec<str> = Vec.with_capacity<str>(12u64)
+    lines.push("@@ -12,4 +12,6 @@ fn resolve_hunk")
+    lines.push(" let score = best_score(window)")
+    lines.push("- if score < 0.85 { return .Err(.LowScore) }")
+    lines.push("+ if score < threshold { return .Err(.LowScore) }")
+    lines.push("+ let margin = best - second")
+    lines.push("+ if margin < 0.10 { return .Err(.Ambiguous) }")
+    lines.push("@@ -48,2 +52,4 @@ fn apply_hunks")
+    lines.push("- // TODO: detect overlapping spans")
+    lines.push("+ if overlaps(span, prev) { return .Err(.Overlap) }")
+    lines.push("+ // atomic multi-hunk validation complete")
+    TimelineItem {
+        kind: "diff",
+        title: "crates/tia_tools/src/patch_engine.blood",
+        body: "2 hunks · +5 -2 · atomic patch preview",
+        badge: "DIFF",
+        is_error: false,
+        diff_lines: move lines,
+    }
+}
+
+/// Preloaded Cyber-Neon coding session showcase.
+pub fn TuiState.demo() -> TuiState {
+    let branches: Vec<str> = Vec.with_capacity<str>(4u64)
+    branches.push("main")
+    branches.push("feat/neon-tui")
+    branches.push("fix/spring-retarget")
+
+    let items: Vec<TimelineItem> = Vec.with_capacity<TimelineItem>(8u64)
+    items.push(TimelineItem {
+        kind: "user",
+        title: "User · turn 42",
+        body: "Refactor patch engine to support atomic multi-hunk diffs and preview them in the Neon TUI.",
+        badge: "USER",
+        is_error: false,
+        diff_lines: Vec.new<str>(),
+    })
+    items.push(TimelineItem {
+        kind: "assistant",
+        title: "Assistant · planning",
+        body: "Inspecting patch_engine.blood and scheduling parallel read/write tools.",
+        badge: "PLAN",
+        is_error: false,
+        diff_lines: Vec.new<str>(),
+    })
+    items.push(make_diff_item())
+    items.push(TimelineItem {
+        kind: "tool",
+        title: "Parallel Tool Wave · 3 calls",
+        body: "wave 0: read patch_engine.blood ∥ read fuzzy.blood ∥ grep hunk_visibility",
+        badge: "WAVE",
+        is_error: false,
+        diff_lines: Vec.new<str>(),
+    })
+    items.push(TimelineItem {
+        kind: "plugin",
+        title: "Lua Plugin · tia_register_hook",
+        body: "sandboxed max_steps=10000 · tia_log(\"patch verified\") · 0 escapes",
+        badge: "LUA",
+        is_error: false,
+        diff_lines: Vec.new<str>(),
+    })
+
+    let cmds: Vec<CommandEntry> = demo_commands()
+    let motion: tia_motion.MotionState = tia_motion.MotionState.new()
+    let tok_counter: tia_motion.SmoothCounter = tia_motion.SmoothCounter.at(142.0)
+    let pacer: tia_motion.StreamPacer = tia_motion.StreamPacer.new()
+    tia_motion.push_chunk(
+        mut pacer,
+        "Streaming patch verification complete — applying atomic multi-hunk diff to patch_engine.blood.",
+    )
+
+    let s: TuiState = TuiState {
+        model_name: "tia-sonnet-4.5",
+        active_branch: "feat/neon-tui",
+        branches: move branches,
+        phase_label: "STREAMING",
+        items: move items,
+        commands: move cmds,
+        palette_query: "",
+        palette_selected: 0u64,
+        drawer_open: false,
+        palette_open: false,
+        toast_text: "Plugin sandbox verified · 0 escapes",
+        input_preview: "Patch engine updated · 3 hunks applied",
+        plugin_count: 2u64,
+        active_tools: 3u64,
+        context_ratio: 0.42,
+        motion: move motion,
+        tok_counter: move tok_counter,
+        pacer: move pacer,
+        stream_rendered: "",
+        demo_step: 0u64,
+    }
+
+    // Settle demo reveal/toast/context channels so the initial frame is rich.
+    tia_motion.trigger_diff_reveal(mut s.motion)
+    tia_motion.trigger_toast(mut s.motion)
+    tia_motion.set_context_ratio(mut s.motion, 0.42)
+    for i in 0..120 {
+        let _ = tia_motion.tick(mut s.motion, 1.0 / 60.0)
+    }
+    s.context_ratio = s.motion.context_fill.x
+    s
+}
+
+/// Pure projection of `TuiState` onto the retained `View<TuiMsg>`.
+pub fn draw(s: TuiState, mut v: tui.View<TuiMsg>) {
+    let spinner: str = tia_motion.spinner_frame(tia_motion.SpinnerTheme.Orbital, s.motion.elapsed_s)
+    let shimmer: f32 = tia_motion.neon_shimmer_phase(s.motion.elapsed_s, 0.35)
+    let tok_rate: str = tia_motion.format_rate(s.tok_counter)
+    let active_anim: bool = tia_motion.is_animating(s.motion)
+    v.col(
+        tui.Box {
+            width: .Fill,
+            height: .Fill,
+            background: bg_obsidian(),
+            gap: 0,
+        },
+    ) { mut v =>
+        draw_neon_header(
+            mut v,
+            s.model_name,
+            s.active_branch,
+            s.phase_label,
+            spinner,
+            tok_rate,
+            s.motion.context_fill.x,
+            shimmer,
+        )
+        v.col_keyed(
+            "main_body",
+            tui.Box {
+                width: .Fill,
+                height: .Fill,
+                background: bg_obsidian(),
+                gap: 0,
+            },
+        ) { mut v =>
+            draw_timeline(mut v, s.items.view_of(), s.stream_rendered, s.motion)
+            let dcols: u64 = tia_motion.drawer_cols(s.motion)
+            if s.drawer_open || dcols > 0 {
+                draw_branch_drawer(
+                    mut v,
+                    dcols,
+                    s.active_branch,
+                    s.branches.view_of(),
+                    s.plugin_count,
+                    s.active_tools,
+                )
+            }
+        }
+        draw_footer(
+            mut v,
+            s.input_preview,
+            s.toast_text,
+            s.motion.toast_slide.x,
+            active_anim,
+        )
+        let pheight: u64 = tia_motion.palette_height(s.motion, 14u64)
+        if s.palette_open || pheight > 0 {
+            if pheight > 0 {
+                draw_command_palette(
+                    mut v,
+                    s.palette_query,
+                    s.commands.view_of(),
+                    s.palette_selected,
+                    pheight,
+                    TuiMsg.TogglePalette,
+                )
+            }
+        }
+    }
+}
+
+/// Update state in response to one `TuiMsg`.
+pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
+    match msg {
+        .Tick { dt_ms } => {
+            let dt_s: f32 = dt_ms.to_f32() / 1000.0
+            let moving: bool = tia_motion.tick(mut s.motion, dt_s)
+            let counter_moving: bool = tia_motion.step(mut s.tok_counter, dt_s)
+            let chunk: str = tia_motion.drain_frame(mut s.pacer, dt_s)
+            if !chunk.is_empty() {
+                s.stream_rendered.push(chunk)
+            }
+            s.context_ratio = s.motion.context_fill.x
+            if s.palette_open && s.palette_query.is_empty() && !moving && !counter_moving {
+                // Still redraw so streamed chunks appear smoothly.
+            }
+            tui.Action.Redraw
+        }
+        .ToggleDrawer => {
+            s.drawer_open = !s.drawer_open
+            if s.drawer_open {
+                tia_motion.open_drawer(mut s.motion, 34.0)
+                s.toast_text = "Branch drawer opened"
+                tia_motion.trigger_toast(mut s.motion)
+            } else {
+                tia_motion.close_drawer(mut s.motion)
+            }
+            tui.Action.Redraw
+        }
+        .TogglePalette => {
+            s.palette_open = !s.palette_open
+            if s.palette_open {
+                tia_motion.open_palette(mut s.motion)
+                s.palette_query = ""
+                s.palette_selected = 0u64
+            } else {
+                tia_motion.close_palette(mut s.motion)
+            }
+            tui.Action.Redraw
+        }
+        .NextPaletteItem => {
+            let matches: Vec<u64> = filtered_command_indices(s.commands.view_of(), s.palette_query)
+            let n: u64 = matches.len()
+            if n > 0 {
+                s.palette_selected = (s.palette_selected + 1u64) % n
+            }
+            tui.Action.Redraw
+        }
+        .PrevPaletteItem => {
+            let matches: Vec<u64> = filtered_command_indices(s.commands.view_of(), s.palette_query)
+            let n: u64 = matches.len()
+            if n > 0 {
+                if s.palette_selected == 0 {
+                    s.palette_selected = n - 1u64
+                } else {
+                    s.palette_selected -= 1u64
+                }
+            }
+            tui.Action.Redraw
+        }
+        .TriggerDemoStep => {
+            s.demo_step += 1u64
+            s.phase_label = match s.demo_step % 4u64 {
+                0 => "PLANNING"
+                1 => "STREAMING"
+                2 => "PATCHING"
+                _ => "VERIFYING"
+            }
+            // Replay the staggered diff hunk reveal from zero.
+            s.motion.diff_reveal.x = 0.0
+            s.motion.diff_reveal.v = 0.0
+            s.motion.diff_reveal.to = 0.0
+            tia_motion.trigger_diff_reveal(mut s.motion)
+            let ratio: f32 = match s.demo_step % 3u64 {
+                0 => 0.42
+                1 => 0.68
+                _ => 0.85
+            }
+            tia_motion.set_context_ratio(mut s.motion, ratio)
+            tia_motion.set_target(mut s.tok_counter, 120.0 + (s.demo_step % 5u64).to_f32() * 18.0)
+            s.toast_text = "Demo wave ${s.demo_step} · diff reveal replayed"
+            tia_motion.trigger_toast(mut s.motion)
+            tia_motion.push_chunk(mut s.pacer, " ⚡")
+            tui.Action.Redraw
+        }
+        .DismissToast => {
+            s.toast_text = ""
+            tia_motion.dismiss_toast(mut s.motion)
+            tui.Action.Redraw
+        }
+        .SwitchBranch { idx } => {
+            if s.branches.get_cloned(idx) is .Some(name) {
+                s.active_branch = name
+                s.toast_text = "Switched to ${s.active_branch}"
+                tia_motion.trigger_toast(mut s.motion)
+                tui.Action.Redraw
+            } else {
+                tui.Action.None
+            }
+        }
+        .Quit => tui.Action.Quit,
+    }
+}
+
+/// Route a decoded terminal key event to state updates.
+pub fn on_key(mut s: TuiState, ev: terminal.Event) -> tui.Action {
+    if tui.matches_chord(tui.chord('q', 0), ev) {
+        return tui.Action.Quit
+    }
+    if tui.matches_chord(tui.chord('k', terminal.MOD_CTRL), ev) {
+        return update(mut s, TuiMsg.TogglePalette)
+    }
+    if tui.matches_chord(tui.chord('b', terminal.MOD_CTRL), ev) {
+        return update(mut s, TuiMsg.ToggleDrawer)
+    }
+    if tui.matches_chord(tui.chord('t', terminal.MOD_CTRL), ev) {
+        return update(mut s, TuiMsg.TriggerDemoStep)
+    }
+    if tui.matches_chord(tui.chord('b', 0), ev) {
+        return update(mut s, TuiMsg.ToggleDrawer)
+    }
+    if tui.matches_chord(tui.chord('p', 0), ev) {
+        return update(mut s, TuiMsg.TogglePalette)
+    }
+    if tui.matches_chord(tui.chord('d', 0), ev) {
+        return update(mut s, TuiMsg.TriggerDemoStep)
+    }
+    if tui.matches_chord(tui.chord(' ', 0), ev) {
+        return update(mut s, TuiMsg.Tick { dt_ms: 16u64 })
+    }
+    if s.palette_open {
+        if tui.matches_chord(tui.chord(terminal.KEY_DOWN, 0), ev) {
+            return update(mut s, TuiMsg.NextPaletteItem)
+        }
+        if tui.matches_chord(tui.chord(terminal.KEY_UP, 0), ev) {
+            return update(mut s, TuiMsg.PrevPaletteItem)
+        }
+        if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
+            return update(mut s, TuiMsg.TogglePalette)
+        }
+    }
+    tui.Action.None
+}
+
+/// Run the interactive Cyber-Neon TUI on the host terminal.
+pub fn run_interactive(mut state: TuiState) -> u8 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
+    let config: tui.RunConfig = tui.RunConfig {
+        title: "TIA-Agent · Neon TUI",
+        tick_ms: 16u64,
+    }
+    let rt: tui.Runtime<TuiMsg> = tui.Runtime.new<TuiMsg>(
+        100u16,
+        30u16,
+        ui.tokens.Theme.Dark,
+        terminal.caps_from_env(),
+        config,
+    )
+    let wake: terminal.WakeChannel = terminal.WakeChannel.open()
+    defer terminal.WakeChannel.close(move wake)
+    let inbox: std.sync.Channel<TuiMsg> = std.sync.Channel.new<TuiMsg>(64u64)
+    defer std.sync.Channel.release(inbox)
+    let status: i32 = tui.run(
+        mut rt,
+        mut state,
+        config,
+        wake,
+        inbox,
+        { mut s, mut v => draw(s, mut v) },
+        { mut s, move msg => update(mut s, msg) },
+        { mut s, ev, _ => on_key(mut s, ev) },
+    )
+    if status == 0 { 0 } else { 1 }
+}
+
+/// Render a crisp headless text frame of `state` at `cols x rows`.
+pub fn render_snapshot(state: TuiState, cols: u16, rows: u16) -> str {
+    let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(cols, rows)
+    app.draw { mut v => draw(state, mut v) }
+    app.text()
+}

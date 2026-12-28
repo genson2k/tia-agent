@@ -1,0 +1,443 @@
+namespace tia_llm
+
+// ============================================================================
+// Incremental SSE frame parser and OpenAI / Anthropic delta assembler
+// ============================================================================
+
+@derive(Eq, Show)
+pub struct SseEvent {
+    pub event_type: str,
+    pub data: str,
+    pub id: str,
+}
+
+pub struct SseParser {
+    buf: str,
+    event_type: str,
+    data: str,
+    id: str,
+    has_data: bool,
+    has_event: bool,
+    has_id: bool,
+}
+
+pub fn SseParser.new() -> SseParser {
+    SseParser {
+        buf: "",
+        event_type: "",
+        data: "",
+        id: "",
+        has_data: false,
+        has_event: false,
+        has_id: false,
+    }
+}
+
+pub fn sse_parser_new() -> SseParser {
+    SseParser.new()
+}
+
+priv fn find_newline(s: str) -> Option<u64> {
+    let n = s.len()
+    loop (i: u64 = 0) {
+        if i >= n { break .None }
+        if s.byte(i) == 10 { break .Some(i) }
+        continue(i + 1)
+    }
+}
+
+priv fn field_value(line: str, prefix_len: u64) -> str {
+    let rest = line[prefix_len..].clone()
+    if rest.starts_with(" ") { rest[1..].clone() } else { rest }
+}
+
+priv fn process_line(mut p: SseParser, line: str, mut out: Vec<SseEvent>) {
+    if line.is_empty() {
+        if p.has_data || p.has_event || p.has_id {
+            out.push(SseEvent {
+                event_type: p.event_type.clone(),
+                data: p.data.clone(),
+                id: p.id.clone(),
+            })
+        }
+        p.event_type = ""
+        p.data = ""
+        p.id = ""
+        p.has_data = false
+        p.has_event = false
+        p.has_id = false
+        return
+    }
+    if line.starts_with(":") { return }
+    if line.starts_with("event:") {
+        p.event_type = field_value(line, 6)
+        p.has_event = true
+        return
+    }
+    if line.starts_with("data:") {
+        let val = field_value(line, 5)
+        if p.has_data { p.data.push("\n") }
+        p.data.push(val)
+        p.has_data = true
+        return
+    }
+    if line.starts_with("id:") {
+        p.id = field_value(line, 3)
+        p.has_id = true
+        return
+    }
+}
+
+pub fn feed(mut p: SseParser, chunk: str) -> Vec<SseEvent> {
+    p.buf.push(chunk)
+    let out: Vec<SseEvent> = []
+    loop {
+        match find_newline(p.buf) {
+            .Some(idx) => {
+                let raw = p.buf[0..idx].clone()
+                p.buf = p.buf[idx + 1..].clone()
+                let line = if raw.ends_with("\r") {
+                    raw[0..raw.len() - 1].clone()
+                } else {
+                    raw
+                }
+                process_line(mut p, line, mut out)
+            },
+            .None => break,
+        }
+    }
+    out
+}
+
+pub fn finish(mut p: SseParser) -> Vec<SseEvent> {
+    let out: Vec<SseEvent> = []
+    if !p.buf.is_empty() {
+        let raw = p.buf.clone()
+        p.buf = ""
+        let line = if raw.ends_with("\r") {
+            raw[0..raw.len() - 1].clone()
+        } else {
+            raw
+        }
+        process_line(mut p, line, mut out)
+    }
+    if p.has_data || p.has_event || p.has_id {
+        out.push(SseEvent {
+            event_type: p.event_type.clone(),
+            data: p.data.clone(),
+            id: p.id.clone(),
+        })
+        p.event_type = ""
+        p.data = ""
+        p.id = ""
+        p.has_data = false
+        p.has_event = false
+        p.has_id = false
+    }
+    out
+}
+
+// ----------------------------------------------------------------------------
+// Delta assembler
+// ----------------------------------------------------------------------------
+
+pub struct ToolCallBuilder {
+    pub index: u64,
+    pub id: str,
+    pub name: str,
+    pub arguments_json: str,
+    pub started: bool,
+}
+
+pub struct DeltaAssembler {
+    text: str,
+    thinking: str,
+    tool_calls: Vec<ToolCallBuilder>,
+    usage: tia_core.Usage,
+    finish_reason: str,
+    finished: bool,
+    block_map: Vec<(u64, u64)>,
+}
+
+pub fn DeltaAssembler.new() -> DeltaAssembler {
+    DeltaAssembler {
+        text: "",
+        thinking: "",
+        tool_calls: [],
+        usage: tia_core.usage_empty(),
+        finish_reason: "",
+        finished: false,
+        block_map: [],
+    }
+}
+
+pub fn DeltaAssembler.openai() -> DeltaAssembler {
+    DeltaAssembler.new()
+}
+
+pub fn DeltaAssembler.anthropic() -> DeltaAssembler {
+    DeltaAssembler.new()
+}
+
+priv fn find_tool_index(a: DeltaAssembler, index: u64) -> Option<u64> {
+    loop (i: u64 = 0) {
+        if i >= a.tool_calls.len() { break .None }
+        if a.tool_calls[i].index == index { break .Some(i) }
+        continue(i + 1)
+    }
+}
+
+priv fn find_tool_by_block(a: DeltaAssembler, block_index: u64) -> Option<u64> {
+    loop (i: u64 = 0) {
+        if i >= a.block_map.len() { break .None }
+        if a.block_map[i].0 == block_index { break .Some(a.block_map[i].1) }
+        continue(i + 1)
+    }
+}
+
+pub fn ingest_openai_sse(mut a: DeltaAssembler, ev: SseEvent) -> Vec<tia_core.StreamDelta> {
+    let out: Vec<tia_core.StreamDelta> = []
+    let data = ev.data.trim()
+    if data.is_empty() { return out }
+    if data == "[DONE]" {
+        if !a.finished {
+            let reason = if a.finish_reason.is_empty() { "stop" } else { a.finish_reason.clone() }
+            out.push(tia_core.StreamDelta.Finish { reason: reason })
+            a.finished = true
+        }
+        return out
+    }
+    let root = std.json.Value.parse(data) ?? std.json.Value.Null
+    if json_get(root, "usage") is .Some(_) {
+        let u = parse_openai_usage(root)
+        a.usage = u
+        out.push(tia_core.StreamDelta.UsageUpdate { usage: u })
+    }
+    let choices = json_get_list(root, "choices")
+    if choices.is_empty() { return out }
+    let choice = choices[0].clone()
+    match json_get(choice, "delta") {
+        .Some(delta) => {
+            let content = json_get_str(delta, "content")
+            if !content.is_empty() {
+                a.text.push(content)
+                out.push(tia_core.StreamDelta.Text { delta: content })
+            }
+            let reasoning = json_get_str(delta, "reasoning_content")
+            if !reasoning.is_empty() {
+                a.thinking.push(reasoning)
+                out.push(tia_core.StreamDelta.Thinking { delta: reasoning })
+            }
+            let raw_calls = json_get_list(delta, "tool_calls")
+            for tc in raw_calls {
+                let index = json_opt_u64(tc, "index") ?? 0
+                let id = json_get_str(tc, "id")
+                let mut_name = ""
+                let mut_args = ""
+                match json_get(tc, "function") {
+                    .Some(func) => {
+                        mut_name = json_get_str(func, "name")
+                        mut_args = json_get_str(func, "arguments")
+                    },
+                    .None => (),
+                }
+                let tool_pos = match find_tool_index(a, index) {
+                    .Some(pos) => {
+                        if !id.is_empty() { a.tool_calls[pos].id = id.clone() }
+                        if !mut_name.is_empty() { a.tool_calls[pos].name = mut_name.clone() }
+                        if !a.tool_calls[pos].started && (!a.tool_calls[pos].id.is_empty() || !a.tool_calls[pos].name.is_empty()) {
+                            a.tool_calls[pos].started = true
+                            out.push(tia_core.StreamDelta.ToolCallStart {
+                                index: index,
+                                id: a.tool_calls[pos].id.clone(),
+                                name: a.tool_calls[pos].name.clone(),
+                            })
+                        }
+                        pos
+                    },
+                    .None => {
+                        let started = !id.is_empty() || !mut_name.is_empty()
+                        a.tool_calls.push(ToolCallBuilder {
+                            index: index,
+                            id: id.clone(),
+                            name: mut_name.clone(),
+                            arguments_json: "",
+                            started: started,
+                        })
+                        if started {
+                            out.push(tia_core.StreamDelta.ToolCallStart {
+                                index: index,
+                                id: id,
+                                name: mut_name,
+                            })
+                        }
+                        a.tool_calls.len() - 1
+                    },
+                }
+                if !mut_args.is_empty() {
+                    a.tool_calls[tool_pos].arguments_json.push(mut_args)
+                    out.push(tia_core.StreamDelta.ToolCallArgsDelta {
+                        index: index,
+                        args_delta: mut_args,
+                    })
+                }
+            }
+        },
+        .None => (),
+    }
+    let finish_reason = json_get_str(choice, "finish_reason")
+    if !finish_reason.is_empty() && !a.finished {
+        a.finish_reason = finish_reason.clone()
+        out.push(tia_core.StreamDelta.Finish { reason: finish_reason })
+        a.finished = true
+    }
+    out
+}
+
+pub fn ingest_anthropic_sse(mut a: DeltaAssembler, ev: SseEvent) -> Vec<tia_core.StreamDelta> {
+    let out: Vec<tia_core.StreamDelta> = []
+    let data = ev.data.trim()
+    if data.is_empty() { return out }
+    let root = std.json.Value.parse(data) ?? std.json.Value.Null
+    let typ = json_get_str(root, "type")
+    if typ == "message_start" {
+        match json_get(root, "message") {
+            .Some(msg) => {
+                match json_get(msg, "usage") {
+                    .Some(uv) => {
+                        let u = parse_anthropic_usage(uv)
+                        a.usage = u
+                        out.push(tia_core.StreamDelta.UsageUpdate { usage: u })
+                    },
+                    .None => (),
+                }
+            },
+            .None => (),
+        }
+    } else if typ == "content_block_start" {
+        let block_index = json_get_u64(root, "index")
+        match json_get(root, "content_block") {
+            .Some(cb) => {
+                let cbtyp = json_get_str(cb, "type")
+                if cbtyp == "tool_use" {
+                    let id = json_get_str(cb, "id")
+                    let name = json_get_str(cb, "name")
+                    let tool_index = a.tool_calls.len()
+                    a.tool_calls.push(ToolCallBuilder {
+                        index: tool_index,
+                        id: id.clone(),
+                        name: name.clone(),
+                        arguments_json: "",
+                        started: true,
+                    })
+                    a.block_map.push((block_index, tool_index))
+                    out.push(tia_core.StreamDelta.ToolCallStart {
+                        index: tool_index,
+                        id: id,
+                        name: name,
+                    })
+                } else if cbtyp == "text" {
+                    let t = json_get_str(cb, "text")
+                    if !t.is_empty() {
+                        a.text.push(t)
+                        out.push(tia_core.StreamDelta.Text { delta: t })
+                    }
+                } else if cbtyp == "thinking" {
+                    let t = json_get_str(cb, "thinking")
+                    if !t.is_empty() {
+                        a.thinking.push(t)
+                        out.push(tia_core.StreamDelta.Thinking { delta: t })
+                    }
+                }
+            },
+            .None => (),
+        }
+    } else if typ == "content_block_delta" {
+        let block_index = json_get_u64(root, "index")
+        match json_get(root, "delta") {
+            .Some(delta) => {
+                let dtyp = json_get_str(delta, "type")
+                if dtyp == "text_delta" {
+                    let t = json_get_str(delta, "text")
+                    if !t.is_empty() {
+                        a.text.push(t)
+                        out.push(tia_core.StreamDelta.Text { delta: t })
+                    }
+                } else if dtyp == "thinking_delta" {
+                    let t = json_get_str(delta, "thinking")
+                    if !t.is_empty() {
+                        a.thinking.push(t)
+                        out.push(tia_core.StreamDelta.Thinking { delta: t })
+                    }
+                } else if dtyp == "input_json_delta" {
+                    let frag = json_get_str(delta, "partial_json")
+                    if !frag.is_empty() {
+                        match find_tool_by_block(a, block_index) {
+                            .Some(ti) => {
+                                a.tool_calls[ti].arguments_json.push(frag)
+                                out.push(tia_core.StreamDelta.ToolCallArgsDelta {
+                                    index: a.tool_calls[ti].index,
+                                    args_delta: frag,
+                                })
+                            },
+                            .None => (),
+                        }
+                    }
+                }
+            },
+            .None => (),
+        }
+    } else if typ == "message_delta" {
+        match json_get(root, "delta") {
+            .Some(delta) => {
+                let sr = json_get_str(delta, "stop_reason")
+                if !sr.is_empty() && !a.finished {
+                    a.finish_reason = sr.clone()
+                    out.push(tia_core.StreamDelta.Finish { reason: sr })
+                    a.finished = true
+                }
+            },
+            .None => (),
+        }
+        match json_get(root, "usage") {
+            .Some(uv) => {
+                let u = merge_anthropic_usage(a.usage, uv)
+                a.usage = u
+                out.push(tia_core.StreamDelta.UsageUpdate { usage: u })
+            },
+            .None => (),
+        }
+    } else if typ == "message_stop" {
+        if !a.finished {
+            let reason = if a.finish_reason.is_empty() { "end_turn" } else { a.finish_reason.clone() }
+            out.push(tia_core.StreamDelta.Finish { reason: reason })
+            a.finished = true
+        }
+    }
+    out
+}
+
+pub fn finalize(a: DeltaAssembler) -> LlmResponse {
+    let calls: Vec<tia_core.ToolCall> = []
+    for b in a.tool_calls {
+        let args = if b.arguments_json.is_empty() { "{}" } else { b.arguments_json.clone() }
+        calls.push(tia_core.ToolCall {
+            id: b.id.clone(),
+            name: b.name.clone(),
+            arguments_json: args,
+            access: tia_core.ResourceAccess.Pure,
+        })
+    }
+    let finish = if a.finish_reason.is_empty() {
+        if calls.len() > 0 { "tool_calls" } else { "stop" }
+    } else {
+        a.finish_reason.clone()
+    }
+    LlmResponse {
+        text: a.text.clone(),
+        thinking: a.thinking.clone(),
+        tool_calls: calls,
+        usage: a.usage,
+        finish_reason: finish,
+    }
+}

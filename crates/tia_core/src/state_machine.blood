@@ -1,0 +1,233 @@
+namespace tia_core
+
+// ============================================================================
+// Agent Turn Lifecycle Finite State Machine (caps: [])
+// ============================================================================
+
+@derive(Copy, Eq, Show)
+pub enum AgentPhase {
+    Idle,
+    Planning,
+    Streaming,
+    WaitingTools,
+    ExecutingTools,
+    Compacting,
+    Settled,
+    Failed,
+    Cancelled,
+}
+
+@derive(Copy, Eq, Show)
+pub enum FsmEvent {
+    SubmitPrompt,
+    BeginStream,
+    RequestTools { count: u64 },
+    StartToolWave,
+    FinishToolWave,
+    NeedCompact,
+    CompactDone,
+    CompleteTurn,
+    RaiseError,
+    Cancel,
+    Reset,
+}
+
+@derive(Copy, Eq, Show)
+pub struct AgentFsm {
+    pub phase: AgentPhase,
+    pub active_locks: u64,
+    pub retry_count: u64,
+    pub max_retries: u64,
+}
+
+pub fn AgentFsm.new() -> AgentFsm {
+    AgentFsm {
+        phase: .Idle,
+        active_locks: 0u64,
+        retry_count: 0u64,
+        max_retries: 3u64,
+    }
+}
+
+pub fn AgentFsm.with_max_retries(max_retries: u64) -> AgentFsm {
+    AgentFsm {
+        phase: .Idle,
+        active_locks: 0u64,
+        retry_count: 0u64,
+        max_retries,
+    }
+}
+
+pub fn phase_name(p: AgentPhase) -> str {
+    match p {
+        .Idle => "Idle",
+        .Planning => "Planning",
+        .Streaming => "Streaming",
+        .WaitingTools => "WaitingTools",
+        .ExecutingTools => "ExecutingTools",
+        .Compacting => "Compacting",
+        .Settled => "Settled",
+        .Failed => "Failed",
+        .Cancelled => "Cancelled",
+    }
+}
+
+pub fn event_name(ev: FsmEvent) -> str {
+    match ev {
+        .SubmitPrompt => "SubmitPrompt",
+        .BeginStream => "BeginStream",
+        .RequestTools { .. } => "RequestTools",
+        .StartToolWave => "StartToolWave",
+        .FinishToolWave => "FinishToolWave",
+        .NeedCompact => "NeedCompact",
+        .CompactDone => "CompactDone",
+        .CompleteTurn => "CompleteTurn",
+        .RaiseError => "RaiseError",
+        .Cancel => "Cancel",
+        .Reset => "Reset",
+    }
+}
+
+pub fn is_terminal(phase: AgentPhase) -> bool {
+    match phase {
+        .Settled => true,
+        .Failed => true,
+        .Cancelled => true,
+        _ => false,
+    }
+}
+
+pub fn step(mut fsm: AgentFsm, ev: FsmEvent) -> AgentPhase fails { CoreError } {
+    let from: AgentPhase = fsm.phase
+    let next: AgentPhase = match from {
+        .Idle => match ev {
+            .SubmitPrompt => {
+                fsm.retry_count = 0u64
+                fsm.active_locks = 0u64
+                .Planning
+            },
+            .Reset => {
+                fsm.retry_count = 0u64
+                fsm.active_locks = 0u64
+                .Idle
+            },
+            .Cancel => {
+                fsm.active_locks = 0u64
+                .Cancelled
+            },
+            .RaiseError => {
+                fsm.active_locks = 0u64
+                fsm.retry_count = fsm.retry_count + 1u64
+                .Failed
+            },
+            _ => fail .InvalidTransition { from: phase_name(from), event: event_name(ev) },
+        },
+        .Planning => match ev {
+            .BeginStream => .Streaming,
+            .NeedCompact => .Compacting,
+            .CompleteTurn => {
+                fsm.active_locks = 0u64
+                .Settled
+            },
+            .Cancel => {
+                fsm.active_locks = 0u64
+                .Cancelled
+            },
+            .RaiseError => {
+                fsm.active_locks = 0u64
+                fsm.retry_count = fsm.retry_count + 1u64
+                .Failed
+            },
+            _ => fail .InvalidTransition { from: phase_name(from), event: event_name(ev) },
+        },
+        .Streaming => match ev {
+            .RequestTools { count: _ } => .WaitingTools,
+            .NeedCompact => .Compacting,
+            .CompleteTurn => {
+                fsm.active_locks = 0u64
+                .Settled
+            },
+            .Cancel => {
+                fsm.active_locks = 0u64
+                .Cancelled
+            },
+            .RaiseError => {
+                fsm.active_locks = 0u64
+                fsm.retry_count = fsm.retry_count + 1u64
+                .Failed
+            },
+            _ => fail .InvalidTransition { from: phase_name(from), event: event_name(ev) },
+        },
+        .WaitingTools => match ev {
+            .StartToolWave => {
+                fsm.active_locks = 1u64
+                .ExecutingTools
+            },
+            .Cancel => {
+                fsm.active_locks = 0u64
+                .Cancelled
+            },
+            .RaiseError => {
+                fsm.active_locks = 0u64
+                fsm.retry_count = fsm.retry_count + 1u64
+                .Failed
+            },
+            _ => fail .InvalidTransition { from: phase_name(from), event: event_name(ev) },
+        },
+        .ExecutingTools => match ev {
+            .FinishToolWave => {
+                fsm.active_locks = 0u64
+                .Streaming
+            },
+            .Cancel => {
+                fsm.active_locks = 0u64
+                .Cancelled
+            },
+            .RaiseError => {
+                fsm.active_locks = 0u64
+                fsm.retry_count = fsm.retry_count + 1u64
+                .Failed
+            },
+            _ => fail .InvalidTransition { from: phase_name(from), event: event_name(ev) },
+        },
+        .Compacting => match ev {
+            .CompactDone => .Planning,
+            .Cancel => {
+                fsm.active_locks = 0u64
+                .Cancelled
+            },
+            .RaiseError => {
+                fsm.active_locks = 0u64
+                fsm.retry_count = fsm.retry_count + 1u64
+                .Failed
+            },
+            _ => fail .InvalidTransition { from: phase_name(from), event: event_name(ev) },
+        },
+        .Settled => match ev {
+            .Reset => {
+                fsm.active_locks = 0u64
+                fsm.retry_count = 0u64
+                .Idle
+            },
+            _ => fail .InvalidTransition { from: phase_name(from), event: event_name(ev) },
+        },
+        .Failed => match ev {
+            .Reset => {
+                fsm.active_locks = 0u64
+                fsm.retry_count = 0u64
+                .Idle
+            },
+            _ => fail .InvalidTransition { from: phase_name(from), event: event_name(ev) },
+        },
+        .Cancelled => match ev {
+            .Reset => {
+                fsm.active_locks = 0u64
+                fsm.retry_count = 0u64
+                .Idle
+            },
+            _ => fail .InvalidTransition { from: phase_name(from), event: event_name(ev) },
+        },
+    }
+    fsm.phase = next
+    next
+}

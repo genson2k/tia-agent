@@ -1,0 +1,476 @@
+namespace tia_cli
+
+// ============================================================================
+// TIA-Agent Runtime: composes core DAG/FSM, tools, Lua plugins, LLM, events
+// ============================================================================
+
+pub struct RuntimeConfig {
+    pub system_prompt: str,
+    pub provider: tia_llm.ProviderConfig,
+    pub budget: tia_core.BudgetConfig,
+    pub max_tool_rounds: u64,
+    pub plugin_max_steps: u64,
+}
+
+@derive(Eq, Show)
+pub struct TurnReport {
+    pub reply: str,
+    pub waves_executed: u64,
+    pub tool_calls_executed: u64,
+    pub tool_calls_denied: u64,
+    pub compacted: bool,
+    pub usage: tia_core.Usage,
+    pub final_phase: tia_core.AgentPhase,
+}
+
+pub struct AgentRuntime {
+    pub config: RuntimeConfig,
+    pub dag: tia_core.SessionDag,
+    pub fsm: tia_core.AgentFsm,
+    pub registry: tia_tools.ToolRegistry,
+    pub plugins: tia_dynamic.PluginHost,
+    pub skills: tia_dynamic.SkillRegistry,
+    pub bus: tia_dynamic.EventBus,
+    pub turn_counter: u64,
+}
+
+pub fn AgentRuntime.new(move cfg: RuntimeConfig) -> AgentRuntime fails { tia_dynamic.PluginError } {
+    let max_steps: u64 = cfg.plugin_max_steps
+    let plugins: tia_dynamic.PluginHost = tia_dynamic.PluginHost.new(max_steps)?
+    AgentRuntime {
+        config: cfg,
+        dag: tia_core.SessionDag.new(),
+        fsm: tia_core.AgentFsm.new(),
+        registry: tia_tools.ToolRegistry.new(),
+        plugins: plugins,
+        skills: tia_dynamic.SkillRegistry.new(),
+        bus: tia_dynamic.EventBus.new(1024u64),
+        turn_counter: 0u64,
+    }
+}
+
+
+pub fn AgentRuntime.close(move rt: AgentRuntime) {
+    tia_dynamic.PluginHost.close(move rt.plugins)
+}
+
+pub fn load_lua_plugin(
+    mut rt: AgentRuntime,
+    name: str,
+    source: str,
+) fails { tia_dynamic.PluginError } {
+    rt.plugins.load_plugin(name, source)?
+    let logs: Vec<str> = rt.plugins.take_logs()
+    for line in logs {
+        rt.bus.emit(move tia_core.AgentEvent.PluginLog {
+            plugin: name.clone(),
+            message: line.clone(),
+        })
+    }
+}
+
+pub fn load_skill(mut rt: AgentRuntime, path: str, markdown: str) {
+    rt.skills.load(path, markdown)
+}
+
+pub fn all_tools(rt: AgentRuntime) -> Vec<tia_core.ToolSpec> {
+    let out: Vec<tia_core.ToolSpec> = rt.registry.tools.clone()
+    for spec in rt.plugins.registered_tools() {
+        out.push(move spec.clone())
+    }
+    out
+}
+
+priv fn has_hook(rt: AgentRuntime, event: str) -> bool {
+    for h in rt.plugins.registered_hooks() {
+        if h == event {
+            return true
+        }
+    }
+    false
+}
+
+priv fn is_dynamic_tool(rt: AgentRuntime, name: str) -> bool {
+    for t in rt.plugins.registered_tools() {
+        if t.name == name {
+            return true
+        }
+    }
+    false
+}
+
+priv fn fsm_safe(mut rt: AgentRuntime, ev: tia_core.FsmEvent) -> tia_core.AgentPhase {
+    let phase: tia_core.AgentPhase = try { tia_core.step(mut rt.fsm, ev)? } catch { _ => rt.fsm.phase }
+    phase
+}
+
+priv fn record_tool_result(
+    mut rt: AgentRuntime,
+    result: tia_core.ToolResult,
+    turn_id: u64,
+) {
+    let est: u64 = tia_core.estimate_tokens(result.output)
+    let parts: Vec<tia_core.ContentPart> = [.ToolOutput { result: result.clone() }]
+    let msg: tia_core.Message = tia_core.Message {
+        role: tia_core.Role.Tool,
+        parts: move parts,
+        pinned: false,
+        estimated_tokens: est,
+    }
+    let _ = tia_core.append(mut rt.dag, move msg, turn_id)
+    let _ = rt.bus.emit(move tia_core.AgentEvent.ToolCompleted { result: result.clone() })
+}
+
+pub fn handle_slash_command(mut rt: AgentRuntime, input: str) -> Option<str> {
+    let trimmed: str = input.trim().clone()
+    if !trimmed.starts_with("/") {
+        return .None
+    }
+    let body: str = trimmed[1..trimmed.len()].clone()
+    if body.is_empty() {
+        return .Some("empty slash command — try /tools, /branches, /skills")
+    }
+    let cmd: str = body.clone()
+    let arg: str = ""
+    let sep: Option<u64> = try { .Some(body.find(" ")?) } catch { std.NotFound { .. } => .None }
+    match sep {
+        .Some(idx) => {
+            cmd = body[0..idx].trim().clone()
+            arg = body[idx + 1u64..body.len()].trim().clone()
+        },
+        .None => (),
+    }
+
+    if cmd == "branch" {
+        if arg.is_empty() {
+            return .Some("usage: /branch <name>")
+        }
+        let res: str = try {
+            tia_core.create_branch(mut rt.dag, arg.clone())?
+            "branched to $arg"
+        } catch {
+            e => "branch error: $e"
+        }
+        return .Some(res)
+    }
+    if cmd == "checkout" {
+        if arg.is_empty() {
+            return .Some("usage: /checkout <name>")
+        }
+        let res: str = try {
+            tia_core.checkout_branch(mut rt.dag, arg.clone())?
+            let head: u64 = rt.dag.head ?? 0u64
+            rt.bus.emit(move tia_core.AgentEvent.BranchSwitched {
+                branch_name: arg.clone(),
+                head_node: head,
+            })
+            "checked out $arg"
+        } catch {
+            e => "checkout error: $e"
+        }
+        return .Some(res)
+    }
+    if cmd == "branches" {
+        let names: Vec<str> = tia_core.branch_names(rt.dag)
+        let out: str = ""
+        for n in names {
+            if !out.is_empty() {
+                out.push(", ")
+            }
+            if n == rt.dag.active_branch {
+                out.push("*")
+            }
+            out.push(n)
+        }
+        if out.is_empty() {
+            out.push("(no branches)")
+        }
+        return .Some(out)
+    }
+    if cmd == "skills" {
+        let hits: Vec<tia_dynamic.SkillDoc> = rt.skills.match_skills(arg, 10u64)
+        if hits.len() == 0u64 {
+            return .Some("no matching skills for '$arg'")
+        }
+        let out: str = ""
+        for s in hits {
+            if !out.is_empty() {
+                out.push("\n")
+            }
+            out.push(s.name)
+            out.push(" — ")
+            out.push(s.description)
+        }
+        return .Some(out)
+    }
+    if cmd == "tools" {
+        let specs: Vec<tia_core.ToolSpec> = all_tools(rt)
+        let out: str = ""
+        for t in specs {
+            if !out.is_empty() {
+                out.push("\n")
+            }
+            out.push(t.name)
+            out.push(" [")
+            if t.is_dynamic {
+                out.push("lua")
+            } else {
+                out.push("builtin")
+            }
+            out.push("] — ")
+            out.push(t.description)
+        }
+        return .Some(out)
+    }
+
+    // Dynamic Lua slash commands: /<lua_cmd> [arg]
+    let known: bool = false
+    for c in rt.plugins.registered_commands() {
+        if c.name == cmd {
+            known = true
+        }
+    }
+    if known {
+        let res: str = try { rt.plugins.run_command(cmd, arg)? } catch {
+            e => "plugin command error: $e"
+        }
+        return .Some(res)
+    }
+    let res2: str = try { rt.plugins.run_command(cmd, arg)? } catch {
+        _ => "unknown slash command: /$cmd — try /tools, /branches, /skills"
+    }
+    .Some(res2)
+}
+
+pub fn run_turn(
+    mut rt: AgentRuntime,
+    prompt: str,
+) -> TurnReport needs { tia_llm.LlmProvider, std.sys.Fs, std.sys.Process } {
+    let slash: Option<str> = handle_slash_command(mut rt, prompt)
+    if slash is .Some(reply) {
+        return TurnReport {
+            reply,
+            waves_executed: 0u64,
+            tool_calls_executed: 0u64,
+            tool_calls_denied: 0u64,
+            compacted: false,
+            usage: tia_core.usage_empty(),
+            final_phase: tia_core.AgentPhase.Settled,
+        }
+    }
+
+    rt.turn_counter += 1u64
+    let turn_id: u64 = rt.turn_counter
+    if rt.fsm.phase != .Idle {
+        let _ = fsm_safe(mut rt, tia_core.FsmEvent.Reset)
+    }
+    let _ = fsm_safe(mut rt, tia_core.FsmEvent.SubmitPrompt)
+    let user_msg: tia_core.Message = tia_core.message_text(tia_core.Role.User, prompt.clone(), false)
+    let _ = tia_core.append(mut rt.dag, move user_msg, turn_id)
+    rt.bus.emit(move tia_core.AgentEvent.TurnStarted { turn_id, prompt: prompt.clone() })
+
+    let usage: tia_core.Usage = tia_core.usage_empty()
+    let waves_executed: u64 = 0u64
+    let executed: u64 = 0u64
+    let denied: u64 = 0u64
+    let compacted: bool = false
+    let reply: str = ""
+    let settled: bool = false
+    let rounds: u64 = 0u64
+    let max_rounds: u64 = if rt.config.max_tool_rounds == 0u64 { 1u64 } else { rt.config.max_tool_rounds }
+
+    while rounds < max_rounds && !settled {
+        let lineage = tia_core.active_lineage(rt.dag)
+        let budget: tia_core.BudgetConfig = rt.config.budget
+        let (messages, plan) = tia_core.plan_context(lineage.view_of(), budget)
+        if plan.dropped_node_ids.len() > 0u64 || plan.skeletonized_count > 0u64 {
+            compacted = true
+            rt.bus.emit(move tia_core.AgentEvent.ContextCompacted {
+                before_tokens: plan.before_tokens,
+                after_tokens: plan.after_tokens,
+                dropped_nodes: plan.dropped_node_ids.len(),
+            })
+            let _ = fsm_safe(mut rt, tia_core.FsmEvent.NeedCompact)
+            let _ = fsm_safe(mut rt, tia_core.FsmEvent.CompactDone)
+        }
+        if rt.fsm.phase == .Planning {
+            let _ = fsm_safe(mut rt, tia_core.FsmEvent.BeginStream)
+        }
+        let tools: Vec<tia_core.ToolSpec> = all_tools(rt)
+        let req: tia_llm.LlmRequest = tia_llm.LlmRequest {
+            system_prompt: rt.config.system_prompt.clone(),
+            messages: move messages,
+            tools: move tools,
+            stream: false,
+        }
+        let outcome: Result<tia_llm.LlmResponse, tia_llm.LlmError> =
+            try tia_llm.complete_with_retry(rt.config.provider, req, 3u64)
+        let resp: tia_llm.LlmResponse = match outcome {
+            .Ok(r) => r,
+            .Err(err) => {
+                let err_text: str = "$err"
+                rt.bus.emit(move tia_core.AgentEvent.TurnFailed {
+                    turn_id,
+                    error: err_text.clone(),
+                })
+                let _ = fsm_safe(mut rt, tia_core.FsmEvent.RaiseError)
+                return TurnReport {
+                    reply: "error: $err_text",
+                    waves_executed,
+                    tool_calls_executed: executed,
+                    tool_calls_denied: denied,
+                    compacted,
+                    usage,
+                    final_phase: tia_core.AgentPhase.Failed,
+                }
+            },
+        }
+        usage = tia_core.usage_add(usage, resp.usage)
+
+        if resp.tool_calls.len() == 0u64 {
+            reply = resp.text.clone()
+            let assistant_msg: tia_core.Message =
+                tia_core.message_text(tia_core.Role.Assistant, reply.clone(), false)
+            let _ = tia_core.append(mut rt.dag, move assistant_msg, turn_id)
+            let _ = fsm_safe(mut rt, tia_core.FsmEvent.CompleteTurn)
+            settled = true
+            break
+        }
+
+        let raw_calls: Vec<tia_core.ToolCall> = resp.tool_calls.clone()
+        let parts: Vec<tia_core.ContentPart> = []
+        if !resp.text.is_empty() {
+            parts.push(.Text { text: resp.text.clone() })
+        }
+        if !resp.thinking.is_empty() {
+            parts.push(.Thinking { text: resp.thinking.clone() })
+        }
+        let est: u64 = tia_core.estimate_tokens(resp.text)
+        for i in 0..raw_calls.len() {
+            parts.push(.ToolUse { call: raw_calls[i].clone() })
+        }
+        let assistant_msg: tia_core.Message = tia_core.Message {
+            role: tia_core.Role.Assistant,
+            parts: move parts,
+            pinned: false,
+            estimated_tokens: est,
+        }
+        let _ = tia_core.append(mut rt.dag, move assistant_msg, turn_id)
+        let _ = fsm_safe(mut rt, tia_core.FsmEvent.RequestTools { count: raw_calls.len() })
+
+        let resolved: Vec<tia_core.ToolCall> = []
+        for i in 0..raw_calls.len() {
+            let c: tia_core.ToolCall = raw_calls[i].clone()
+            let access: tia_core.ResourceAccess =
+                tia_tools.infer_access(c.name, c.arguments_json)
+            resolved.push(tia_core.ToolCall {
+                id: c.id.clone(),
+                name: c.name.clone(),
+                arguments_json: c.arguments_json.clone(),
+                access: access,
+            })
+        }
+        let wave_plan: tia_core.WavePlan = tia_core.plan_tool_waves(resolved.view_of())
+        waves_executed += wave_plan.waves.len()
+        let wave_idx: u64 = 0u64
+        for wave in wave_plan.waves {
+            rt.bus.emit(move tia_core.AgentEvent.WaveStarted {
+                wave_index: wave_idx,
+                call_count: wave.len(),
+            })
+            let _ = fsm_safe(mut rt, tia_core.FsmEvent.StartToolWave)
+            for idx in wave {
+                let call: tia_core.ToolCall = resolved[idx].clone()
+                rt.bus.emit(move tia_core.AgentEvent.ToolStarted {
+                    call_id: call.id.clone(),
+                    tool_name: call.name.clone(),
+                })
+                let payload: str = "${call.name} ${call.arguments_json}"
+                let denied_here: bool = false
+                if has_hook(rt, "before_tool") {
+                    let verdict: tia_dynamic.HookVerdict = try {
+                        rt.plugins.run_hook("before_tool", payload)?
+                    } catch {
+                        _ => tia_dynamic.HookVerdict.Allow
+                    }
+                    match verdict {
+                        .Deny { reason } => {
+                            denied_here = true
+                            denied += 1u64
+                            let result: tia_core.ToolResult = tia_core.ToolResult {
+                                call_id: call.id.clone(),
+                                tool_name: call.name.clone(),
+                                output: "denied: $reason",
+                                is_error: true,
+                                truncated: false,
+                                elapsed_ms: 0u64,
+                            }
+                            record_tool_result(mut rt, result, turn_id)
+                        },
+                        _ => (),
+                    }
+                }
+                if !denied_here {
+                    let result: tia_core.ToolResult = if is_dynamic_tool(rt, call.name) {
+                        let dyn_out: Result<str, tia_dynamic.PluginError> =
+                            try rt.plugins.call_tool(call.name, call.arguments_json)
+                        match dyn_out {
+                            .Ok(out) => tia_core.ToolResult {
+                                call_id: call.id.clone(),
+                                tool_name: call.name.clone(),
+                                output: out,
+                                is_error: false,
+                                truncated: false,
+                                elapsed_ms: 0u64,
+                            },
+                            .Err(e) => tia_core.ToolResult {
+                                call_id: call.id.clone(),
+                                tool_name: call.name.clone(),
+                                output: "plugin tool error: $e",
+                                is_error: true,
+                                truncated: false,
+                                elapsed_ms: 0u64,
+                            },
+                        }
+                    } else {
+                        tia_tools.execute_builtin(rt.registry, call.clone())
+                    }
+                    if has_hook(rt, "after_tool") {
+                        let _ = try {
+                            rt.plugins.run_hook("after_tool", result.output.clone())?
+                        } catch {
+                            _ => tia_dynamic.HookVerdict.Allow
+                        }
+                    }
+                    executed += 1u64
+                    record_tool_result(mut rt, result.clone(), turn_id)
+                }
+            }
+            let _ = fsm_safe(mut rt, tia_core.FsmEvent.FinishToolWave)
+            wave_idx += 1u64
+        }
+        rounds += 1u64
+    }
+
+    if !settled {
+        if reply.is_empty() {
+            reply = "max tool rounds reached"
+        }
+        let assistant_msg: tia_core.Message =
+            tia_core.message_text(tia_core.Role.Assistant, reply.clone(), false)
+        let _ = tia_core.append(mut rt.dag, move assistant_msg, turn_id)
+        let _ = fsm_safe(mut rt, tia_core.FsmEvent.CompleteTurn)
+    }
+
+    rt.bus.emit(move tia_core.AgentEvent.TurnSettled { turn_id, usage })
+    let final_phase: tia_core.AgentPhase = rt.fsm.phase
+    TurnReport {
+        reply,
+        waves_executed,
+        tool_calls_executed: executed,
+        tool_calls_denied: denied,
+        compacted,
+        usage,
+        final_phase,
+    }
+}

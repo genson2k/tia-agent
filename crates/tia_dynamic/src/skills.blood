@@ -1,0 +1,186 @@
+namespace tia_dynamic
+
+/// A parsed `SKILL.md` document.
+@derive(Eq, Show)
+pub struct SkillDoc {
+    pub name: str,
+    pub description: str,
+    pub triggers: Vec<str>,
+    pub body: str,
+    pub source_path: str,
+}
+
+priv fn strip_quotes(raw: str) -> str {
+    let s = raw.trim()
+    let n = s.len()
+    if n >= 2 {
+        if (s.starts_with("\"") && s.ends_with("\"")) || (s.starts_with("'") && s.ends_with("'")) {
+            return s[1..n - 1].clone()
+        }
+    }
+    s.clone()
+}
+
+/// Parse a `SKILL.md` document with optional YAML-like `---` frontmatter.
+pub fn parse_skill_md(source_path: str, content: str) -> SkillDoc {
+    let lines = content.lines()
+    let name = ""
+    let description = ""
+    let triggers: Vec<str> = []
+    let body_start: u64 = 0
+    let has_fm = lines.len() > 0 && lines[0].trim() == "---"
+    if has_fm {
+        let i: u64 = 1
+        let collecting = false
+        let done = false
+        while i < lines.len() && !done {
+            let raw = lines[i]
+            let t = raw.trim()
+            i += 1
+            if t == "---" {
+                done = true
+                body_start = i
+            } else if collecting && t.starts_with("-") {
+                let item = strip_quotes(t[1..t.len()].trim())
+                if !item.is_empty() { triggers.push(item) }
+            } else {
+                collecting = false
+                let colon: Option<u64> = match try { raw.find(":")? } {
+                    .Ok(idx) => .Some(idx),
+                    .Err(_) => .None,
+                }
+                if colon is .Some(ci) {
+                    let key = raw[0..ci].trim()
+                    let val = raw[ci + 1..raw.len()].trim()
+                    if key == "name" {
+                        name = strip_quotes(val)
+                    } else if key == "description" {
+                        description = strip_quotes(val)
+                    } else if key == "triggers" {
+                        if val.is_empty() {
+                            collecting = true
+                        } else if val.starts_with("[") && val.ends_with("]") {
+                            let inner = val[1..val.len() - 1].clone()
+                            for part in inner.split(",") {
+                                let item = strip_quotes(part)
+                                if !item.is_empty() { triggers.push(item) }
+                            }
+                        } else {
+                            for part in val.split(",") {
+                                let item = strip_quotes(part)
+                                if !item.is_empty() { triggers.push(item) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !done { body_start = lines.len() }
+    }
+    let body = ""
+    let j = body_start
+    while j < lines.len() {
+        if j > body_start { body.push("\n") }
+        body.push(lines[j])
+        j += 1
+    }
+    SkillDoc { name, description, triggers, body, source_path: source_path.clone() }
+}
+
+/// Registry of loaded skill documents with fuzzy trigger matching.
+pub struct SkillRegistry {
+    priv skills: Vec<SkillDoc>,
+}
+
+pub fn SkillRegistry.new() -> SkillRegistry {
+    SkillRegistry { skills: [] }
+}
+
+pub fn SkillRegistry.add(mut reg: SkillRegistry, move skill: SkillDoc) {
+    reg.skills.push(move skill)
+}
+
+pub fn SkillRegistry.load(mut reg: SkillRegistry, source_path: str, content: str) {
+    let doc = parse_skill_md(source_path, content)
+    reg.skills.push(move doc)
+}
+
+pub fn SkillRegistry.len(reg: SkillRegistry) -> u64 {
+    reg.skills.len()
+}
+
+pub fn SkillRegistry.skills(reg: SkillRegistry) -> Vec<SkillDoc> {
+    reg.skills.clone()
+}
+
+priv struct SkillHit {
+    priv index: u64,
+    priv score: i64,
+}
+
+priv fn best_field_score(mut m: fuzzy.Matcher, term: str, s: SkillDoc) -> Option<i64> {
+    let best: Option<i64> = .None
+    match m.score_only(term, s.name) {
+        .Some(sc) => best = .Some(sc),
+        .None => (),
+    }
+    match m.score_only(term, s.description) {
+        .Some(sc) => {
+            if best is .None || sc > (best ?? 0i64) { best = .Some(sc) }
+        },
+        .None => (),
+    }
+    for tr in s.triggers {
+        match m.score_only(term, tr) {
+            .Some(sc) => {
+                if best is .None || sc > (best ?? 0i64) { best = .Some(sc) }
+            },
+            .None => (),
+        }
+    }
+    best
+}
+
+/// Rank skills by fuzzy match against name, description, or triggers (multi-term AND).
+pub fn SkillRegistry.match_skills(reg: SkillRegistry, query: str, max_results: u64) -> Vec<SkillDoc> {
+    let out: Vec<SkillDoc> = []
+    if reg.skills.len() == 0 { return out }
+    let want: u64 = if max_results == 0 { reg.skills.len() } else if max_results < reg.skills.len() { max_results } else { reg.skills.len() }
+    let terms: Vec<str> = []
+    for part in query.trim().split(" ") {
+        let t = part.trim()
+        if !t.is_empty() { terms.push(t.clone()) }
+    }
+    if terms.len() == 0 {
+        for i in 0..want {
+            out.push(reg.skills[i].clone())
+        }
+        return out
+    }
+    let m = fuzzy.Matcher.new(.Smart)
+    let hits: Vec<SkillHit> = []
+    for i in 0..reg.skills.len() {
+        let s = reg.skills[i]
+        let total: i64 = 0
+        let matched = true
+        for term in terms {
+            match best_field_score(mut m, term, s) {
+                .Some(sc) => total += sc,
+                .None => {
+                    matched = false
+                    break
+                },
+            }
+        }
+        if matched {
+            hits.push(SkillHit { index: i, score: total })
+        }
+    }
+    hits.sort_by { (a: SkillHit, b: SkillHit) -> std.Ordering => if a.score > b.score { .Less } else if a.score < b.score { .Greater } else if a.index < b.index { .Less } else if a.index > b.index { .Greater } else { .Equal } }
+    let n: u64 = if want < hits.len() { want } else { hits.len() }
+    for k in 0..n {
+        let idx = hits[k].index
+        out.push(reg.skills[idx].clone())
+    }
+    out
+}

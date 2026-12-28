@@ -1,0 +1,685 @@
+namespace tia_core
+
+// ============================================================================
+// Unit tests for SessionDag, ContextBudget, Scheduler and AgentFsm
+// ============================================================================
+
+test "session dag: append computes deterministic Merkle hashes and lineage" {
+    let dag: SessionDag = SessionDag.new()
+    assert dag.head is .None
+    let s: Message = message_text(.System, "system prompt", true)
+    let id0: u64 = append(mut dag, move s, 0u64)
+    assert id0 == 0u64
+    let u: Message = message_text(.User, "hello", false)
+    let id1: u64 = append(mut dag, move u, 0u64)
+    assert id1 == 1u64
+    assert dag.head is .Some(1u64)
+    assert dag.nodes.len() == 2u64
+
+    let lineage: Vec<SessionNode> = active_lineage(dag)
+    assert lineage.len() == 2u64
+    assert lineage[0].id == 0u64 && lineage[0].depth == 0u64 && lineage[0].parent is .None
+    assert lineage[1].id == 1u64 && lineage[1].depth == 1u64 && lineage[1].parent is .Some(0u64)
+    assert lineage[1].content_hash != lineage[0].content_hash
+    assert lineage[0].message.pinned
+
+    // Identical message on identical parent yields identical Merkle hash.
+    let dag2: SessionDag = SessionDag.new()
+    let s2: Message = message_text(.System, "system prompt", true)
+    let _ = append(mut dag2, move s2, 0u64)
+    let u2: Message = message_text(.User, "hello", false)
+    let _ = append(mut dag2, move u2, 0u64)
+    let n2: SessionNode = dag2.nodes.get_cloned(1u64) ?? panic_like()
+    assert n2.content_hash == lineage[1].content_hash
+}
+
+test "session dag: O(1) branching, branch checkout, LCA and time travel" {
+    let dag: SessionDag = SessionDag.new()
+    let m0: Message = message_text(.System, "sys", true)
+    let _ = append(mut dag, move m0, 0u64)
+    let m1: Message = message_text(.User, "root question", false)
+    let _ = append(mut dag, move m1, 0u64)
+
+    create_branch(mut dag, "alt")?
+    assert dag.active_branch == "alt"
+    let m2: Message = message_text(.Assistant, "alt answer", false)
+    let alt_node: u64 = append(mut dag, move m2, 1u64)
+    assert alt_node == 2u64
+
+    checkout_branch(mut dag, "main")?
+    assert dag.active_branch == "main"
+    let m3: Message = message_text(.Assistant, "main answer", false)
+    let main_node: u64 = append(mut dag, move m3, 1u64)
+    assert main_node == 3u64
+
+    assert lca(dag, main_node, alt_node) is .Some(1u64)
+    assert lca(dag, alt_node, alt_node) is .Some(2u64)
+    assert lca(dag, 0u64, main_node) is .Some(0u64)
+    assert lca(dag, 0u64, 999u64) is .None
+
+    let names: Vec<str> = branch_names(dag)
+    assert names.len() == 2u64 && names[0] == "alt" && names[1] == "main"
+
+    checkout_node(mut dag, 1u64)?
+    let short_lineage: Vec<SessionNode> = active_lineage(dag)
+    assert short_lineage.len() == 2u64 && short_lineage[1].id == 1u64
+
+    checkout_branch(mut dag, "main")?
+    let main_lineage: Vec<SessionNode> = active_lineage(dag)
+    assert main_lineage.len() == 3u64
+    assert main_lineage[2].id == 3u64
+}
+
+test "session dag: branch and checkout errors are typed" {
+    let dag: SessionDag = SessionDag.new()
+    let bad_empty: bool = try {
+        create_branch(mut dag, "x")?
+        false
+    } catch {
+        CoreError.NotFound { .. } => true,
+        _ => false,
+    }
+    assert bad_empty
+
+    let m: Message = message_text(.User, "hi", false)
+    let _ = append(mut dag, move m, 0u64)
+    let dup: bool = try {
+        create_branch(mut dag, "main")?
+        false
+    } catch {
+        CoreError.BranchExists { .. } => true,
+        _ => false,
+    }
+    assert dup
+
+    let missing: bool = try {
+        checkout_branch(mut dag, "ghost")?
+        false
+    } catch {
+        CoreError.BranchNotFound { .. } => true,
+        _ => false,
+    }
+    assert missing
+
+    let bad_node: bool = try {
+        checkout_node(mut dag, 77u64)?
+        false
+    } catch {
+        CoreError.NotFound { .. } => true,
+        _ => false,
+    }
+    assert bad_node
+}
+
+test "session dag: JSONL roundtrip preserves nodes, branches, head and active branch" {
+    let dag: SessionDag = SessionDag.new()
+    let m0: Message = message_text(.System, "sys", true)
+    let _ = append(mut dag, move m0, 0u64)
+    let m1: Message = message_text(.User, "q", false)
+    let _ = append(mut dag, move m1, 0u64)
+    create_branch(mut dag, "experiment")?
+    let m2: Message = message_text(.Assistant, "exp", false)
+    let _ = append(mut dag, move m2, 1u64)
+    checkout_branch(mut dag, "main")?
+    let m3: Message = message_text(.Assistant, "main", false)
+    let _ = append(mut dag, move m3, 1u64)
+    checkout_node(mut dag, 2u64)?
+
+    let text: str = to_jsonl(dag)
+    assert text.len() > 0u64
+    let back: SessionDag = from_jsonl(text)?
+    assert back.nodes.len() == dag.nodes.len()
+    assert back.active_branch == dag.active_branch
+    assert back.head == dag.head
+    assert back.branches.len() == dag.branches.len()
+    assert back.branches.lookup("main") is .Some(3u64)
+    assert back.branches.lookup("experiment") is .Some(2u64)
+    let lin_back: Vec<SessionNode> = active_lineage(back)
+    assert lin_back.len() == 3u64
+    for i in 0..dag.nodes.len() {
+        let a: Option<SessionNode> = dag.nodes.get_cloned(i)
+        let b: Option<SessionNode> = back.nodes.get_cloned(i)
+        assert a is .Some(na) && b is .Some(nb)
+    }
+    // Verify content hash and message text explicitly.
+    let a2: SessionNode = dag.nodes.get_cloned(2u64) ?? panic_like()
+    let b2: SessionNode = back.nodes.get_cloned(2u64) ?? panic_like()
+    assert a2.content_hash == b2.content_hash
+    assert a2.branch_tag == b2.branch_tag
+    assert message_plain_text(a2.message) == message_plain_text(b2.message)
+
+    let bad: bool = try {
+        let _ = from_jsonl("not-json\n")?
+        false
+    } catch {
+        CoreError.MalformedJsonl { .. } => true,
+        _ => false,
+    }
+    assert bad
+}
+
+priv fn panic_like() -> SessionNode {
+    SessionNode {
+        id: 0u64,
+        parent: .None,
+        depth: 0u64,
+        content_hash: 0u64,
+        message: message_text(.User, "", false),
+        branch_tag: "",
+        turn_index: 0u64,
+    }
+}
+
+test "context budget: skeletonize_output keeps head and tail with explicit banner" {
+    let lines: Vec<str> = []
+    for i in 0..20u64 {
+        lines.push("line-${i}")
+    }
+    let text: str = std.text.join(lines, "\n")
+    let (small, truncated): (str, bool) = skeletonize_output(text, 50u64, 50u64)
+    assert !truncated && small == text
+
+    let (skel, did): (str, bool) = skeletonize_output(text, 2u64, 2u64)
+    assert did
+    assert skel.contains("line-0") && skel.contains("line-1")
+    assert skel.contains("line-18") && skel.contains("line-19")
+    assert skel.contains("omitted 16 lines")
+    assert !skel.contains("line-10")
+}
+
+test "context budget: utility scoring rewards recency and pinning" {
+    let old_node: SessionNode = SessionNode {
+        id: 0u64,
+        parent: .None,
+        depth: 0u64,
+        content_hash: 1u64,
+        message: message_text(.Assistant, "old", false),
+        branch_tag: "main",
+        turn_index: 0u64,
+    }
+    let new_node: SessionNode = SessionNode {
+        id: 1u64,
+        parent: .Some(0u64),
+        depth: 5u64,
+        content_hash: 2u64,
+        message: message_text(.Assistant, "new", false),
+        branch_tag: "main",
+        turn_index: 1u64,
+    }
+    let pinned_node: SessionNode = SessionNode {
+        id: 2u64,
+        parent: .Some(1u64),
+        depth: 5u64,
+        content_hash: 3u64,
+        message: message_text(.Assistant, "pinned", true),
+        branch_tag: "main",
+        turn_index: 2u64,
+    }
+    let s_old: f64 = score_node(old_node, 5u64, 0.5)
+    let s_new: f64 = score_node(new_node, 5u64, 0.5)
+    let s_pin: f64 = score_node(pinned_node, 5u64, 0.5)
+    assert s_new > s_old
+    assert s_pin > s_new
+}
+
+test "context budget: under-budget plan keeps everything and reports zero compaction" {
+    let dag: SessionDag = SessionDag.new()
+    let m0: Message = message_text(.System, "sys prompt", true)
+    let _ = append(mut dag, move m0, 0u64)
+    let m1: Message = message_text(.User, "hello", false)
+    let _ = append(mut dag, move m1, 0u64)
+    let lineage: Vec<SessionNode> = active_lineage(dag)
+    let cfg: BudgetConfig = BudgetConfig {
+        max_tokens: 1000u64,
+        reserve_output_tokens: 100u64,
+        decay_lambda: 0.1,
+        head_lines: 2u64,
+        tail_lines: 2u64,
+    }
+    let (msgs, plan): (Vec<Message>, CompactionPlan) = plan_context(lineage, cfg)
+    assert msgs.len() == 2u64
+    assert plan.kept_node_ids.len() == 2u64
+    assert plan.dropped_node_ids.len() == 0u64
+    assert plan.skeletonized_count == 0u64
+    assert plan.before_tokens == plan.after_tokens
+}
+
+test "context budget: progressive tool skeletonization brings context under budget" {
+    let dag: SessionDag = SessionDag.new()
+    let m0: Message = message_text(.System, "sys", true)
+    let _ = append(mut dag, move m0, 0u64)
+    let m1: Message = message_text(.User, "run command", false)
+    let _ = append(mut dag, move m1, 0u64)
+
+    let lines: Vec<str> = []
+    for i in 0..200u64 {
+        lines.push("output-line-${i}-payload-payload")
+    }
+    let big: str = std.text.join(lines, "\n")
+    let tool_res: ToolResult = ToolResult {
+        call_id: "c1",
+        tool_name: "shell",
+        output: big.clone(),
+        is_error: false,
+        truncated: false,
+        elapsed_ms: 10u64,
+    }
+    let tool_parts: Vec<ContentPart> = [.ToolOutput { result: tool_res }]
+    let tool_msg: Message = Message {
+        role: .Tool,
+        parts: move tool_parts,
+        pinned: false,
+        estimated_tokens: estimate_tokens(big),
+    }
+    let _ = append(mut dag, move tool_msg, 1u64)
+
+    let lineage: Vec<SessionNode> = active_lineage(dag)
+    let cfg: BudgetConfig = BudgetConfig {
+        max_tokens: 120u64,
+        reserve_output_tokens: 20u64,
+        decay_lambda: 0.1,
+        head_lines: 2u64,
+        tail_lines: 2u64,
+    }
+    let (msgs, plan): (Vec<Message>, CompactionPlan) = plan_context(lineage, cfg)
+    assert plan.before_tokens > 100u64
+    assert plan.skeletonized_count >= 1u64
+    assert plan.after_tokens <= 100u64
+    assert msgs.len() == 3u64
+    let saw_banner: bool = false
+    for m in msgs {
+        let t: str = message_plain_text(m)
+        if t.contains("omitted 196 lines") {
+            saw_banner = true
+        }
+    }
+    assert saw_banner
+}
+
+test "context budget: pinned/system and most recent user survive, chronological order kept" {
+    let dag: SessionDag = SessionDag.new()
+    let m0: Message = message_text(.System, "system instructions", true)
+    let _ = append(mut dag, move m0, 0u64)
+    let m1: Message = message_text(.User, "first user turn with some words", false)
+    let _ = append(mut dag, move m1, 0u64)
+    let m2: Message = message_text(.Assistant, "assistant middle answer with words", false)
+    let _ = append(mut dag, move m2, 0u64)
+    let m3: Message = message_text(.Assistant, "another middle answer with words", false)
+    let _ = append(mut dag, move m3, 0u64)
+    let m4: Message = message_text(.User, "latest user", false)
+    let _ = append(mut dag, move m4, 1u64)
+
+    let lineage: Vec<SessionNode> = active_lineage(dag)
+    let cfg: BudgetConfig = BudgetConfig {
+        max_tokens: 35u64,
+        reserve_output_tokens: 5u64,
+        decay_lambda: 0.2,
+        head_lines: 2u64,
+        tail_lines: 2u64,
+    }
+    let (msgs, plan): (Vec<Message>, CompactionPlan) = plan_context(lineage, cfg)
+    assert plan.after_tokens <= 30u64
+    assert plan.kept_node_ids.contains(0u64)
+    assert plan.kept_node_ids.contains(4u64)
+    assert plan.dropped_node_ids.len() > 0u64
+    // Kept ids are strictly ascending (chronological order preserved).
+    for i in 1..plan.kept_node_ids.len() {
+        assert plan.kept_node_ids[i - 1u64] < plan.kept_node_ids[i]
+    }
+    assert msgs.len() == plan.kept_node_ids.len()
+}
+
+test "scheduler: canonical_path normalizes slashes and dot segments" {
+    assert canonical_path("/a//b/./c") == "/a/b/c"
+    assert canonical_path("a/./b//") == "a/b"
+    assert canonical_path("./a/b") == "a/b"
+    assert canonical_path("a/b/../c") == "a/c"
+    assert canonical_path("//") == "/"
+    assert canonical_path("") == "."
+}
+
+test "scheduler: parallel reads share a wave and disjoint writes run together" {
+    let calls: Vec<ToolCall> = [
+        ToolCall { id: "r1", name: "read", arguments_json: "{}", access: .ReadPath { path: "src/a.blood" } },
+        ToolCall { id: "r2", name: "read", arguments_json: "{}", access: .ReadPath { path: "./src/a.blood" } },
+        ToolCall { id: "r3", name: "read", arguments_json: "{}", access: .ReadPath { path: "src//a.blood" } },
+    ]
+    let plan: WavePlan = plan_tool_waves(calls)
+    assert plan.total_calls == 3u64
+    assert plan.conflict_edges == 0u64
+    assert plan.waves.len() == 1u64
+    assert plan.waves[0].len() == 3u64
+
+    let writes: Vec<ToolCall> = [
+        ToolCall { id: "w1", name: "write", arguments_json: "{}", access: .WritePath { path: "a.txt" } },
+        ToolCall { id: "w2", name: "write", arguments_json: "{}", access: .WritePath { path: "b.txt" } },
+        ToolCall { id: "w3", name: "write", arguments_json: "{}", access: .WritePath { path: "c.txt" } },
+    ]
+    let wp: WavePlan = plan_tool_waves(writes)
+    assert wp.waves.len() == 1u64 && wp.waves[0].len() == 3u64
+    assert wp.conflict_edges == 0u64
+}
+
+test "scheduler: RAW, WAR and WAW on the same path serialize" {
+    let calls: Vec<ToolCall> = [
+        ToolCall { id: "w0", name: "write", arguments_json: "{}", access: .WritePath { path: "a.txt" } },
+        ToolCall { id: "r1", name: "read", arguments_json: "{}", access: .ReadPath { path: "a.txt" } },
+        ToolCall { id: "w2", name: "write", arguments_json: "{}", access: .WritePath { path: "./a.txt" } },
+    ]
+    let plan: WavePlan = plan_tool_waves(calls)
+    assert plan.conflict_edges == 3u64
+    assert plan.waves.len() == 3u64
+    assert plan.waves[0][0] == 0u64
+    assert plan.waves[1][0] == 1u64
+    assert plan.waves[2][0] == 2u64
+
+    // WAR: multiple readers before a write all serialize before the write.
+    let war: Vec<ToolCall> = [
+        ToolCall { id: "r0", name: "read", arguments_json: "{}", access: .ReadPath { path: "b.txt" } },
+        ToolCall { id: "r1", name: "read", arguments_json: "{}", access: .ReadPath { path: "b.txt" } },
+        ToolCall { id: "w2", name: "write", arguments_json: "{}", access: .WritePath { path: "b.txt" } },
+    ]
+    let war_plan: WavePlan = plan_tool_waves(war)
+    assert war_plan.waves.len() == 2u64
+    assert war_plan.waves[0].len() == 2u64
+    assert war_plan.waves[1].len() == 1u64 && war_plan.waves[1][0] == 2u64
+    assert war_plan.conflict_edges == 2u64
+
+    // RAW: multiple readers after a write run together after the write.
+    let raw: Vec<ToolCall> = [
+        ToolCall { id: "w0", name: "write", arguments_json: "{}", access: .WritePath { path: "c.txt" } },
+        ToolCall { id: "r1", name: "read", arguments_json: "{}", access: .ReadPath { path: "c.txt" } },
+        ToolCall { id: "r2", name: "read", arguments_json: "{}", access: .ReadPath { path: "c.txt" } },
+    ]
+    let raw_plan: WavePlan = plan_tool_waves(raw)
+    assert raw_plan.waves.len() == 2u64
+    assert raw_plan.waves[0].len() == 1u64
+    assert raw_plan.waves[1].len() == 2u64
+    assert raw_plan.conflict_edges == 2u64
+}
+
+test "scheduler: barrier fences all prior and subsequent calls" {
+    let calls: Vec<ToolCall> = [
+        ToolCall { id: "r0", name: "read", arguments_json: "{}", access: .ReadPath { path: "a.txt" } },
+        ToolCall { id: "b1", name: "shell", arguments_json: "{}", access: .Barrier },
+        ToolCall { id: "r2", name: "read", arguments_json: "{}", access: .ReadPath { path: "b.txt" } },
+        ToolCall { id: "p3", name: "pure", arguments_json: "{}", access: .Pure },
+    ]
+    let plan: WavePlan = plan_tool_waves(calls)
+    assert plan.waves.len() == 3u64
+    assert plan.waves[0].len() == 1u64 && plan.waves[0][0] == 0u64
+    assert plan.waves[1].len() == 1u64 && plan.waves[1][0] == 1u64
+    assert plan.waves[2].len() == 2u64
+    assert plan.waves[2][0] == 2u64 && plan.waves[2][1] == 3u64
+    assert plan.conflict_edges == 3u64
+}
+
+test "scheduler: pure calls run concurrently with disjoint resource calls" {
+    let calls: Vec<ToolCall> = [
+        ToolCall { id: "p0", name: "calc", arguments_json: "{}", access: .Pure },
+        ToolCall { id: "w1", name: "write", arguments_json: "{}", access: .WritePath { path: "a.txt" } },
+        ToolCall { id: "r2", name: "read", arguments_json: "{}", access: .ReadPath { path: "b.txt" } },
+    ]
+    let plan: WavePlan = plan_tool_waves(calls)
+    assert plan.waves.len() == 1u64 && plan.waves[0].len() == 3u64
+    assert plan.conflict_edges == 0u64
+}
+
+test "state machine: happy path, locks, cancellation and reset" {
+    let fsm: AgentFsm = AgentFsm.with_max_retries(2u64)
+    assert fsm.phase is .Idle && !is_terminal(fsm.phase)
+    let p1: AgentPhase = step(mut fsm, .SubmitPrompt)?
+    assert p1 is .Planning
+    let p2: AgentPhase = step(mut fsm, .BeginStream)?
+    assert p2 is .Streaming
+    let p3: AgentPhase = step(mut fsm, .RequestTools { count: 3u64 })?
+    assert p3 is .WaitingTools
+    let p4: AgentPhase = step(mut fsm, .StartToolWave)?
+    assert p4 is .ExecutingTools && fsm.active_locks == 1u64
+    let p5: AgentPhase = step(mut fsm, .FinishToolWave)?
+    assert p5 is .Streaming && fsm.active_locks == 0u64
+    let p6: AgentPhase = step(mut fsm, .CompleteTurn)?
+    assert p6 is .Settled && is_terminal(p6)
+    assert fsm.active_locks == 0u64
+    let p7: AgentPhase = step(mut fsm, .Reset)?
+    assert p7 is .Idle && fsm.retry_count == 0u64 && fsm.active_locks == 0u64
+
+    // Cancel while tool wave is executing clears all locks.
+    let _ = step(mut fsm, .SubmitPrompt)?
+    let _ = step(mut fsm, .BeginStream)?
+    let _ = step(mut fsm, .RequestTools { count: 1u64 })?
+    let _ = step(mut fsm, .StartToolWave)?
+    assert fsm.active_locks == 1u64
+    let cancelled: AgentPhase = step(mut fsm, .Cancel)?
+    assert cancelled is .Cancelled && is_terminal(cancelled)
+    assert fsm.active_locks == 0u64
+
+    // Compaction round trip.
+    let _ = step(mut fsm, .Reset)?
+    let _ = step(mut fsm, .SubmitPrompt)?
+    let compacting: AgentPhase = step(mut fsm, .NeedCompact)?
+    assert compacting is .Compacting
+    let back: AgentPhase = step(mut fsm, .CompactDone)?
+    assert back is .Planning
+}
+
+test "state machine: invalid transitions fail with InvalidTransition and retry counter increments" {
+    let fsm: AgentFsm = AgentFsm.new()
+    let bad: bool = try {
+        let _ = step(mut fsm, .BeginStream)?
+        false
+    } catch {
+        CoreError.InvalidTransition { from, event } => from == "Idle" && event == "BeginStream",
+        _ => false,
+    }
+    assert bad
+
+    let _ = step(mut fsm, .SubmitPrompt)?
+    let bad2: bool = try {
+        let _ = step(mut fsm, .StartToolWave)?
+        false
+    } catch {
+        CoreError.InvalidTransition { from, .. } => from == "Planning",
+        _ => false,
+    }
+    assert bad2
+
+    let _ = step(mut fsm, .RaiseError)?
+    assert fsm.phase is .Failed && is_terminal(fsm.phase)
+    assert fsm.active_locks == 0u64
+    assert fsm.retry_count == 1u64
+
+    let bad3: bool = try {
+        let _ = step(mut fsm, .SubmitPrompt)?
+        false
+    } catch {
+        CoreError.InvalidTransition { from, .. } => from == "Failed",
+        _ => false,
+    }
+    assert bad3
+}
+
+// ============================================================================
+// Exhaustive formal model check of AgentFsm safety invariants (pkg/verify)
+// ============================================================================
+
+@derive(Copy, Eq, Hash)
+priv enum FsmAct {
+    Submit,
+    Begin,
+    Request,
+    Start,
+    Finish,
+    NeedCompact,
+    CompactDone,
+    Complete,
+    Error,
+    Cancel,
+    Reset,
+}
+
+@derive(Copy, Eq, Hash)
+priv struct FsmModelState {
+    pub phase: u8,
+    pub active_locks: u64,
+    pub retry_count: u64,
+}
+
+priv fn fsm_phase_code(p: AgentPhase) -> u8 {
+    match p {
+        .Idle => 0u8,
+        .Planning => 1u8,
+        .Streaming => 2u8,
+        .WaitingTools => 3u8,
+        .ExecutingTools => 4u8,
+        .Compacting => 5u8,
+        .Settled => 6u8,
+        .Failed => 7u8,
+        .Cancelled => 8u8,
+    }
+}
+
+priv fn fsm_phase_of(code: u8) -> AgentPhase {
+    match code {
+        0u8 => .Idle,
+        1u8 => .Planning,
+        2u8 => .Streaming,
+        3u8 => .WaitingTools,
+        4u8 => .ExecutingTools,
+        5u8 => .Compacting,
+        6u8 => .Settled,
+        7u8 => .Failed,
+        _ => .Cancelled,
+    }
+}
+
+priv fn fsm_act_event(a: FsmAct) -> FsmEvent {
+    match a {
+        FsmAct.Submit => .SubmitPrompt,
+        FsmAct.Begin => .BeginStream,
+        FsmAct.Request => .RequestTools { count: 2u64 },
+        FsmAct.Start => .StartToolWave,
+        FsmAct.Finish => .FinishToolWave,
+        FsmAct.NeedCompact => .NeedCompact,
+        FsmAct.CompactDone => .CompactDone,
+        FsmAct.Complete => .CompleteTurn,
+        FsmAct.Error => .RaiseError,
+        FsmAct.Cancel => .Cancel,
+        FsmAct.Reset => .Reset,
+    }
+}
+
+@derive(Copy)
+priv struct FsmModel {
+    pub max_retries: u64,
+}
+
+impl verify.Model<FsmModelState, FsmAct> for FsmModel {
+    fn init(_m: Self, mut out: Vec<FsmModelState>) {
+        out.push(FsmModelState { phase: 0u8, active_locks: 0u64, retry_count: 0u64 })
+    }
+    fn actions(m: Self, s: FsmModelState, mut out: Vec<FsmAct>) {
+        let all: Vec<FsmAct> = [
+            FsmAct.Submit,
+            FsmAct.Begin,
+            FsmAct.Request,
+            FsmAct.Start,
+            FsmAct.Finish,
+            FsmAct.NeedCompact,
+            FsmAct.CompactDone,
+            FsmAct.Complete,
+            FsmAct.Error,
+            FsmAct.Cancel,
+            FsmAct.Reset,
+        ]
+        for a in all {
+            let fsm: AgentFsm = AgentFsm {
+                phase: fsm_phase_of(s.phase),
+                active_locks: s.active_locks,
+                retry_count: s.retry_count,
+                max_retries: m.max_retries,
+            }
+            let ok: bool = try {
+                let _ = step(mut fsm, fsm_act_event(a))?
+                true
+            } catch {
+                CoreError.InvalidTransition { .. } => false,
+                _ => false,
+            }
+            if ok {
+                out.push(a)
+            }
+        }
+    }
+    fn step(m: Self, s: FsmModelState, a: FsmAct) -> Option<FsmModelState> {
+        let fsm: AgentFsm = AgentFsm {
+            phase: fsm_phase_of(s.phase),
+            active_locks: s.active_locks,
+            retry_count: s.retry_count,
+            max_retries: m.max_retries,
+        }
+        let ok: bool = try {
+            let _ = step(mut fsm, fsm_act_event(a))?
+            true
+        } catch {
+            CoreError.InvalidTransition { .. } => false,
+            _ => false,
+        }
+        if !ok {
+            return .None
+        }
+        .Some(FsmModelState {
+            phase: fsm_phase_code(fsm.phase),
+            active_locks: fsm.active_locks,
+            retry_count: fsm.retry_count,
+        })
+    }
+    fn check(_m: Self, s: FsmModelState, mut broken: Vec<verify.FailureId>) {
+        let p: AgentPhase = fsm_phase_of(s.phase)
+        if is_terminal(p) && s.active_locks != 0u64 {
+            broken.push(verify.FailureId.invariant("terminal-state", .Custom("leaked-lock")))
+        }
+        if s.active_locks > 1u64 {
+            broken.push(verify.FailureId.invariant("lock-budget", .Custom("too-many-locks")))
+        }
+        if !(p is .ExecutingTools) && s.active_locks != 0u64 {
+            broken.push(verify.FailureId.invariant("phase-lock", .Custom("lock-outside-tool-wave")))
+        }
+        if p is .ExecutingTools && s.active_locks == 0u64 {
+            broken.push(verify.FailureId.invariant("phase-lock", .Custom("tool-wave-without-lock")))
+        }
+    }
+}
+
+test "verify: AgentFsm exhaustively satisfies safety invariants and reaches Settled/Cancelled" {
+    let spec = verify.spec<FsmModel, FsmModelState, FsmAct>(FsmModel { max_retries: 2u64 })
+    let res = spec.try_explore(verify.ExploreOptions {
+        name: "agent-fsm",
+        max_states: .Some(1000u64),
+        max_depth: .None,
+        deadlock: false,
+    })
+    assert res.verdict is verify.Proof.Proved { .. }
+    let space = res.space
+    assert space.states_len() > 0u64
+    assert space.states_len() <= 1000u64
+    let saw_settled: bool = false
+    let saw_cancelled: bool = false
+    let saw_failed: bool = false
+    let saw_executing: bool = false
+    for i in 0..space.states_len() {
+        match verify.Space.get_cloned(space, i) {
+            .Some(st) => {
+                if st.phase == 6u8 { saw_settled = true }
+                if st.phase == 8u8 { saw_cancelled = true }
+                if st.phase == 7u8 { saw_failed = true }
+                if st.phase == 4u8 { saw_executing = true }
+            },
+            .None => (),
+        }
+    }
+    assert saw_settled
+    assert saw_cancelled
+    assert saw_failed
+    assert saw_executing
+}

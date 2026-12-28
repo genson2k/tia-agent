@@ -1,0 +1,52 @@
+namespace tia_tui
+
+// ============================================================================
+// Cyber-Neon Ink Palette
+// ============================================================================
+
+/// Deep obsidian canvas ground (`#09090B`).
+pub fn bg_obsidian() -> tui.Color { tui.Color.hex(0x09090Bu32) }
+
+/// Slate surface for cards and panels (`#111217`).
+pub fn bg_surface() -> tui.Color { tui.Color.hex(0x111217u32) }
+
+/// Elevated surface for drawers, modals, and badges (`#181A22`).
+pub fn bg_elevated() -> tui.Color { tui.Color.hex(0x181A22u32) }
+
+/// Electric cyan primary signal (`#22D3EE`).
+pub fn neon_cyan() -> tui.Color { tui.Color.hex(0x22D3EEu32) }
+
+/// Plasma magenta reasoning / orchestration accent (`#E879F9`).
+pub fn neon_magenta() -> tui.Color { tui.Color.hex(0xE879F9u32) }
+
+/// Acid emerald success / diff-add ink (`#34D399`).
+pub fn neon_emerald() -> tui.Color { tui.Color.hex(0x34D399u32) }
+
+/// Crimson rose danger / diff-delete ink (`#FB7185`).
+pub fn neon_rose() -> tui.Color { tui.Color.hex(0xFB7185u32) }
+
+/// Solar amber caution / budget ink (`#FBBF24`).
+pub fn neon_amber() -> tui.Color { tui.Color.hex(0xFBBF24u32) }
+
+/// Crisp primary text ink (`#F4F4F5`).
+pub fn ink_primary() -> tui.Color { tui.Color.hex(0xF4F4F5u32) }
+
+/// Quiet muted ink for secondary labels (`#71717A`).
+pub fn ink_muted() -> tui.Color { tui.Color.hex(0x71717Au32) }
+
+/// Subtle hairline border ink (`#27272A`).
+pub fn border_subtle() -> tui.Color { tui.Color.hex(0x27272Au32) }
+
+/// Smoothly blends cyan and magenta by `phase` (`0.0 .. 1.0`) for the Neon header shimmer.
+pub fn shimmer_accent(phase: f32) -> tui.Color {
+    let p: f32 = if !(phase > 0.0) {
+        0.0
+    } else if phase >= 1.0 {
+        1.0
+    } else {
+        phase
+    }
+    let a_u: u64 = std.f32.round(p * 255.0).to_u64()
+    let alpha: u8 = if a_u > 255 { 255 } else { a_u.to_u8() }
+    tui.Color.tint(neon_cyan(), neon_magenta(), alpha)
+}

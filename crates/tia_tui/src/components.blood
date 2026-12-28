@@ -1,0 +1,566 @@
+namespace tia_tui
+
+// ============================================================================
+// Cyber-Neon Retained-Frame Components
+// ============================================================================
+
+/// One rendered conversation / tool / diff card in the timeline stream.
+pub struct TimelineItem {
+    pub kind: str,
+    pub title: str,
+    pub body: str,
+    pub badge: str,
+    pub is_error: bool,
+    pub diff_lines: Vec<str>,
+}
+
+/// One command palette entry.
+pub struct CommandEntry {
+    pub name: str,
+    pub description: str,
+    pub shortcut: str,
+}
+
+/// Filter command indices by fuzzy score against `query` (name or description).
+pub fn filtered_command_indices(cmds: [CommandEntry], query: str) -> Vec<u64> {
+    let out: Vec<u64> = Vec.with_capacity<u64>(cmds.len())
+    let n: u64 = cmds.len()
+    if query.len() == 0 {
+        for i in 0..n {
+            out.push(i)
+        }
+        return out
+    }
+    for i in 0..n {
+        let c: CommandEntry = cmds[i]
+        let name_ok: bool = match tui.fuzzy_score(query, c.name) {
+            .Some(_) => true,
+            .None => false,
+        }
+        let desc_ok: bool = match tui.fuzzy_score(query, c.description) {
+            .Some(_) => true,
+            .None => false,
+        }
+        if name_ok || desc_ok {
+            out.push(i)
+        }
+    }
+    out
+}
+
+priv fn count_diff_hunks(items: [TimelineItem]) -> u64 {
+    let hunks: u64 = 0
+    let n: u64 = items.len()
+    for i in 0..n {
+        let item: TimelineItem = items[i]
+        let lines: Vec<str> = item.diff_lines
+        let ln: u64 = lines.len()
+        for j in 0..ln {
+            let line: str = lines[j]
+            if line.starts_with("@@") {
+                hunks += 1
+            }
+        }
+    }
+    if hunks == 0 {
+        for i in 0..n {
+            let item: TimelineItem = items[i]
+            if item.diff_lines.len() > 0 {
+                hunks += 1
+            }
+        }
+    }
+    hunks
+}
+
+/// Draw the Cyber-Neon telemetry header with shimmering badge, orbital spinner,
+/// branch tag, rolling token rate, and eighth-block context meter.
+pub fn draw_neon_header<Msg>(
+    mut v: tui.View<Msg>,
+    model: str,
+    branch: str,
+    phase_label: str,
+    spinner: str,
+    tok_rate: str,
+    ctx_ratio: f32,
+    shimmer_phase: f32,
+) {
+    let shimmer: tui.Color = shimmer_accent(shimmer_phase)
+    v.col_keyed(
+        "neon_header",
+        tui.Box {
+            width: .Fill,
+            height: .fixed(2),
+            background: bg_obsidian(),
+            padding: .x(1),
+            gap: 0,
+        },
+    ) { mut v =>
+        v.row_keyed(
+            "neon_header_top",
+            tui.Box { width: .Fill, height: .fixed(1), gap: 1 },
+        ) { mut v =>
+            v.badge(
+                " TIA ",
+                tui.Style {
+                    foreground: bg_obsidian(),
+                    background: shimmer,
+                    bold: true,
+                },
+            )
+            v.text(
+                spinner,
+                tui.TextOptions { foreground: neon_cyan(), bold: true },
+            )
+            v.text(
+                model,
+                tui.TextOptions { foreground: ink_primary(), bold: true },
+            )
+            v.badge(
+                " $branch ",
+                tui.Style {
+                    foreground: bg_obsidian(),
+                    background: neon_magenta(),
+                    bold: true,
+                },
+            )
+            v.text(
+                "· $phase_label",
+                tui.TextOptions { foreground: ink_muted() },
+            )
+        }
+        v.row_keyed(
+            "neon_header_telemetry",
+            tui.Box { width: .Fill, height: .fixed(1), gap: 1 },
+        ) { mut v =>
+            v.text(
+                tok_rate,
+                tui.TextOptions { foreground: neon_emerald(), bold: true },
+            )
+            v.text("ctx", tui.TextOptions { foreground: ink_muted() })
+            v.text(
+                tia_motion.progress_bar_glyphs(ctx_ratio, 12u64),
+                tui.TextOptions { foreground: shimmer, bold: true },
+            )
+            v.text(
+                "· $phase_label",
+                tui.TextOptions { foreground: ink_muted() },
+            )
+        }
+    }
+}
+
+/// Draw the timeline stream: cards, tool badges, streaming text with cyan cursor,
+/// and syntax-tinted diff hunks gated by spring reveal visibility.
+pub fn draw_timeline<Msg>(
+    mut v: tui.View<Msg>,
+    items: [TimelineItem],
+    streaming_text: str,
+    motion_state: tia_motion.MotionState,
+) {
+    let total_hunks: u64 = count_diff_hunks(items)
+    let hunk_cursor: u64 = 0
+    let n: u64 = items.len()
+    v.col_keyed(
+        "timeline",
+        tui.Box {
+            width: .Fill,
+            height: .Fill,
+            background: bg_obsidian(),
+            padding: .x(1),
+            gap: 0,
+            clip: true,
+        },
+    ) { mut v =>
+        for i in 0..n {
+            let item: TimelineItem = items[i]
+            let accent: tui.Color = if item.is_error {
+                neon_rose()
+            } else if item.kind == "diff" {
+                neon_emerald()
+            } else if item.kind == "plugin" {
+                neon_magenta()
+            } else if item.kind == "tool" {
+                neon_amber()
+            } else {
+                neon_cyan()
+            }
+            v.col_keyed(
+                "timeline_item_$i",
+                tui.Box {
+                    width: .Fill,
+                    height: .Hug,
+                    background: bg_surface(),
+                    border: .LeftThin,
+                    border_color: accent,
+                    padding: .x(1),
+                    gap: 0,
+                },
+            ) { mut v =>
+                v.row_keyed(
+                    "timeline_item_head_$i",
+                    tui.Box { width: .Fill, height: .fixed(1), gap: 1 },
+                ) { mut v =>
+                    if !item.badge.is_empty() {
+                        v.badge(
+                            item.badge,
+                            tui.Style {
+                                foreground: bg_obsidian(),
+                                background: accent,
+                                bold: true,
+                            },
+                        )
+                    }
+                    v.text(
+                        item.title,
+                        tui.TextOptions {
+                            foreground: if item.is_error { neon_rose() } else { ink_primary() },
+                            bold: true,
+                        },
+                    )
+                }
+                if !item.body.is_empty() {
+                    v.text(
+                        item.body,
+                        tui.TextOptions {
+                            foreground: ink_primary(),
+                            wrap: true,
+                        },
+                    )
+                }
+                let lines: Vec<str> = item.diff_lines
+                let ln: u64 = lines.len()
+                for j in 0..ln {
+                    let line: str = lines[j]
+                    if line.starts_with("@@") {
+                        hunk_cursor += 1
+                    }
+                    let hunk_idx: u64 = if hunk_cursor == 0 { 0 } else { hunk_cursor - 1 }
+                    let clamped_hunk: u64 = if total_hunks == 0 {
+                        0
+                    } else if hunk_idx >= total_hunks {
+                        total_hunks - 1
+                    } else {
+                        hunk_idx
+                    }
+                    let vis: f32 = tia_motion.hunk_visibility(motion_state, clamped_hunk, total_hunks)
+                    if vis > 0.05 {
+                        let (fg, bold): (tui.Color, bool) = if line.starts_with("@@") {
+                            (neon_magenta(), true)
+                        } else if line.starts_with("+") {
+                            (neon_emerald(), false)
+                        } else if line.starts_with("-") {
+                            (neon_rose(), false)
+                        } else {
+                            (ink_muted(), false)
+                        }
+                        v.text(
+                            line,
+                            tui.TextOptions {
+                                foreground: fg,
+                                background: bg_surface(),
+                                bold,
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        if !streaming_text.is_empty() {
+            v.col_keyed(
+                "timeline_stream",
+                tui.Box {
+                    width: .Fill,
+                    height: .Hug,
+                    background: bg_elevated(),
+                    border: .LeftThin,
+                    border_color: neon_cyan(),
+                    padding: .x(1),
+                    gap: 0,
+                },
+            ) { mut v =>
+                v.row_keyed(
+                    "timeline_stream_head",
+                    tui.Box { width: .Fill, height: .fixed(1), gap: 1 },
+                ) { mut v =>
+                    v.badge(
+                        "STREAM",
+                        tui.Style {
+                            foreground: bg_obsidian(),
+                            background: neon_cyan(),
+                            bold: true,
+                        },
+                    )
+                    v.text(
+                        "assistant · streaming",
+                        tui.TextOptions { foreground: ink_muted() },
+                    )
+                }
+                v.rich(tui.TextOptions { foreground: ink_primary(), wrap: true }) { mut v =>
+                    v.span(
+                        streaming_text,
+                        tui.Style { foreground: ink_primary() },
+                    )
+                    v.span(
+                        "▍",
+                        tui.Style { foreground: neon_cyan(), bold: true },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/// Draw the animated right-side branch / plugin drawer. `cols` is the current
+/// spring-driven width from `tia_motion.drawer_cols`; hidden when `cols < 4`.
+pub fn draw_branch_drawer<Msg>(
+    mut v: tui.View<Msg>,
+    cols: u64,
+    active_branch: str,
+    branches: [str],
+    plugin_count: u64,
+    active_tools: u64,
+) {
+    if cols < 4 {
+        return
+    }
+    let width_u: u64 = if cols > 60 { 60 } else { cols }
+    let w: u16 = width_u.to_u16()
+    v.overlay(
+        "branch_drawer",
+        tui.Overlay {
+            width: .fixed(w),
+            height: .Fill,
+            anchor: .Right,
+            background: bg_elevated(),
+            border: .LeftThin,
+            border_color: neon_cyan(),
+            padding: .x(1),
+            backdrop: false,
+            trap_focus: false,
+        },
+    ) { mut v =>
+        v.col_keyed(
+            "branch_drawer_body",
+            tui.Box { width: .Fill, height: .Fill, gap: 0 },
+        ) { mut v =>
+            v.text(
+                "BRANCHES",
+                tui.TextOptions { foreground: neon_cyan(), bold: true },
+            )
+            let n: u64 = branches.len()
+            for i in 0..n {
+                let name: str = branches[i]
+                let is_active: bool = name == active_branch
+                let marker: str = if is_active { "●" } else { "○" }
+                let fg: tui.Color = if is_active { neon_emerald() } else { ink_muted() }
+                v.text(
+                    "$marker $name",
+                    tui.TextOptions {
+                        foreground: fg,
+                        bold: is_active,
+                    },
+                )
+            }
+            v.text(
+                "────────────",
+                tui.TextOptions { foreground: border_subtle() },
+            )
+            v.text(
+                "plugins: $plugin_count",
+                tui.TextOptions { foreground: neon_magenta() },
+            )
+            v.text(
+                "active tools: $active_tools",
+                tui.TextOptions { foreground: neon_amber() },
+            )
+        }
+    }
+}
+
+/// Draw the spring-popping fuzzy command palette overlay.
+pub fn draw_command_palette<Msg>(
+    mut v: tui.View<Msg>,
+    query: str,
+    cmds: [CommandEntry],
+    selected_idx: u64,
+    open_height: u64,
+    move on_close: Msg,
+) {
+    if open_height == 0 {
+        return
+    }
+    let h_u: u64 = if open_height > 18 { 18 } else { open_height }
+    let h: u16 = h_u.to_u16()
+    let matches: Vec<u64> = filtered_command_indices(cmds, query)
+    let m: u64 = matches.len()
+    let sel: u64 = if m == 0 {
+        0
+    } else if selected_idx >= m {
+        m - 1
+    } else {
+        selected_idx
+    }
+    tui.kit.modal(
+        mut v,
+        "command_palette",
+        "Command Palette",
+        tui.Overlay {
+            width: .fixed(64u16),
+            height: .fixed(h),
+            anchor: .Center,
+            background: bg_elevated(),
+            border: .Rounded,
+            border_color: neon_cyan(),
+            padding: .x(1),
+            backdrop: true,
+            backdrop_alpha: 140u8,
+        },
+    ) { mut v =>
+        v.on_backdrop_click(move on_close)
+        v.row_keyed(
+            "palette_query_row",
+            tui.Box { width: .Fill, height: .fixed(1), gap: 1 },
+        ) { mut v =>
+            v.text("❯", tui.TextOptions { foreground: neon_cyan(), bold: true })
+            v.text(
+                if query.is_empty() { "type to filter commands…" } else { query },
+                tui.TextOptions {
+                    foreground: if query.is_empty() { ink_muted() } else { ink_primary() },
+                    bold: !query.is_empty(),
+                },
+            )
+        }
+        v.divider(tui.DividerOptions {
+            foreground: border_subtle(),
+            background: bg_elevated(),
+        })
+        if m == 0 {
+            v.text(
+                "No matching commands",
+                tui.TextOptions { foreground: neon_rose(), dim: true },
+            )
+        } else {
+            let max_rows: u64 = if h_u > 3 { h_u - 3 } else { 1 }
+            let shown: u64 = if m > max_rows { max_rows } else { m }
+            for r in 0..shown {
+                let ci: u64 = matches[r]
+                let cmd: CommandEntry = cmds[ci]
+                let is_sel: bool = r == sel
+                let fg: tui.Color = if is_sel { bg_obsidian() } else { ink_primary() }
+                let bg: tui.Color = if is_sel { neon_cyan() } else { bg_elevated() }
+                let shortcut_fg: tui.Color = if is_sel { bg_obsidian() } else { neon_amber() }
+                v.row_keyed(
+                    "palette_item_$r",
+                    tui.Box {
+                        width: .Fill,
+                        height: .fixed(1),
+                        gap: 1,
+                        background: bg,
+                        padding: .x(1),
+                    },
+                ) { mut v =>
+                    v.text(
+                        cmd.name,
+                        tui.TextOptions {
+                            foreground: fg,
+                            background: bg,
+                            bold: is_sel,
+                        },
+                    )
+                    v.text(
+                        cmd.description,
+                        tui.TextOptions {
+                            foreground: if is_sel { bg_obsidian() } else { ink_muted() },
+                            background: bg,
+                            dim: !is_sel,
+                        },
+                    )
+                    v.text(
+                        cmd.shortcut,
+                        tui.TextOptions {
+                            foreground: shortcut_fg,
+                            background: bg,
+                            bold: true,
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/// Draw the prompt bar, animated toast banner, and neon keybind hints.
+pub fn draw_footer<Msg>(
+    mut v: tui.View<Msg>,
+    input_preview: str,
+    toast_text: str,
+    toast_progress: f32,
+    active_animations: bool,
+) {
+    v.col_keyed(
+        "neon_footer",
+        tui.Box {
+            width: .Fill,
+            height: .Hug,
+            background: bg_obsidian(),
+            padding: .x(1),
+            gap: 0,
+        },
+    ) { mut v =>
+        if !toast_text.is_empty() && toast_progress > 0.05 {
+            let bar: str = tia_motion.progress_bar_glyphs(toast_progress, 6u64)
+            v.row_keyed(
+                "toast_banner",
+                tui.Box {
+                    width: .Fill,
+                    height: .fixed(1),
+                    gap: 1,
+                    background: bg_elevated(),
+                    padding: .x(1),
+                },
+            ) { mut v =>
+                v.text(
+                    "✦ $toast_text",
+                    tui.TextOptions {
+                        foreground: neon_amber(),
+                        background: bg_elevated(),
+                        bold: true,
+                    },
+                )
+                v.text(
+                    bar,
+                    tui.TextOptions {
+                        foreground: neon_magenta(),
+                        background: bg_elevated(),
+                    },
+                )
+            }
+        }
+        v.row_keyed(
+            "prompt_bar",
+            tui.Box {
+                width: .Fill,
+                height: .fixed(1),
+                gap: 1,
+                background: bg_surface(),
+                padding: .x(1),
+            },
+        ) { mut v =>
+            v.text("❯", tui.TextOptions { foreground: neon_cyan(), bold: true })
+            v.text(
+                input_preview,
+                tui.TextOptions {
+                    foreground: if input_preview.is_empty() { ink_muted() } else { ink_primary() },
+                },
+            )
+            if active_animations {
+                v.text("·", tui.TextOptions { foreground: neon_emerald() })
+            }
+        }
+        v.text(
+            "Ctrl+K Palette · Ctrl+B Branches · Ctrl+T Demo · q Quit",
+            tui.TextOptions { foreground: ink_muted(), dim: true },
+        )
+    }
+}

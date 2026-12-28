@@ -1,0 +1,100 @@
+namespace tia_tools
+
+// ============================================================================
+// Ring-buffered shell execution tool
+// ============================================================================
+
+@derive(Eq, Show)
+pub struct ShellResult {
+    pub stdout: str,
+    pub stderr: str,
+    pub exit_code: i64,
+    pub truncated: bool,
+}
+
+pub fn truncate_ring(
+    text: str,
+    max_bytes: u64,
+    head_lines: u64,
+    tail_lines: u64,
+) -> (str, bool) {
+    if text.len() <= max_bytes {
+        return (text.clone(), false)
+    }
+    let lines: Vec<str> = text.lines()
+    let total: u64 = lines.len()
+    if total == 0u64 {
+        return (text.clone(), false)
+    }
+    let head_count: u64 = if head_lines > total { total } else { head_lines }
+    let tail_count: u64 = if tail_lines > total { total } else { tail_lines }
+    while head_count + tail_count > total && tail_count > 0u64 {
+        tail_count -= 1u64
+    }
+    let result: str = ""
+    let keep_going: bool = true
+    while keep_going {
+        let head_vec: Vec<str> = lines.slice(0u64, head_count)
+        let tail_vec: Vec<str> = lines.slice(total - tail_count, total)
+        let head_text: str = std.text.join(head_vec, "\n")
+        let tail_text: str = std.text.join(tail_vec, "\n")
+        let omitted_lines: u64 = total - head_count - tail_count
+        let used: u64 = head_text.len() + tail_text.len()
+        let omitted_bytes: u64 = if text.len() > used { text.len() - used } else { 0u64 }
+        let marker: str = "\n... [omitted $omitted_lines lines / $omitted_bytes bytes] ...\n"
+        result = ""
+        if head_count > 0u64 {
+            result.push(head_text)
+        }
+        result.push(marker)
+        if tail_count > 0u64 {
+            result.push(tail_text)
+        }
+        if result.len() <= max_bytes || (head_count == 0u64 && tail_count == 0u64) {
+            keep_going = false
+        } else if head_count >= tail_count && head_count > 0u64 {
+            head_count -= 1u64
+        } else if tail_count > 0u64 {
+            tail_count -= 1u64
+        } else if head_count > 0u64 {
+            head_count -= 1u64
+        } else {
+            keep_going = false
+        }
+    }
+    if result.len() > max_bytes && max_bytes > 0u64 {
+        let cut: u64 = std.text.floor_char_boundary(result, max_bytes)
+        result = result[0u64..cut].clone()
+    }
+    return (result, true)
+}
+
+pub fn run_shell(
+    command: str,
+    max_output_bytes: u64,
+) -> ShellResult needs { std.sys.Process } fails { ToolError } {
+    let cmd: std.sys.Command = std.sys.command("sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, command)
+    let output: std.sys.Output = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.Nonzero { output } => output,
+        std.sys.IoError { .. } => fail .ProcessFail { code: -1i64, detail: "failed to spawn shell" },
+    }
+    let raw_stdout: str = output.stdout.clone()
+    let raw_stderr: str = output.stderr.clone()
+    let exit_code: i64 = match output.status {
+        .Code { code } => code.to_i64(),
+        .Signal { number } => -(number.to_i64()),
+        .Unknown => -1i64,
+    }
+    let (stdout_t, trunc_out) = truncate_ring(raw_stdout, max_output_bytes, 20u64, 20u64)
+    let (stderr_t, trunc_err) = truncate_ring(raw_stderr, max_output_bytes, 20u64, 20u64)
+    return ShellResult {
+        stdout: stdout_t,
+        stderr: stderr_t,
+        exit_code: exit_code,
+        truncated: trunc_out || trunc_err,
+    }
+}

@@ -1,0 +1,62 @@
+std/tasks.blood:
+  pub struct CancelSource
+  pub fn CancelSource.cancel(s: CancelSource)
+  pub fn CancelSource.close(move s: CancelSource)
+  pub fn CancelSource.is_cancelled(s: CancelSource) -> bool
+  pub fn CancelSource.new() -> CancelSource
+  pub fn CancelSource.share(s: CancelSource) -> CancelSource
+  pub fn CancelSource.token(s: CancelSource) -> CancelToken from { s }
+  pub struct CancelToken
+  pub fn CancelToken.cancel(tok: CancelToken) needs { Tasks }
+  pub fn CancelToken.is_cancelled(tok: CancelToken) -> bool needs { Tasks }
+  pub fn CancelToken.wait(tok: CancelToken) needs { Tasks }
+  pub fn CancelToken.wait_timeout(tok: CancelToken, timeout_ns: u64) -> bool needs { Tasks }
+  pub struct CancelWaitNode
+  pub struct Cancelled
+  impl std.Eq for std.tasks.CancelToken
+  impl std.Eq for std.tasks.Cancelled
+  impl std.Eq for std.tasks.NoError
+  impl std.Eq for std.tasks.TaskCell
+  impl std.Eq for std.tasks.Timeout
+  pub struct NoError
+  pub layer PoolTasks: Tasks
+  pub struct ScopeFrame
+  pub fn ScopeFrame.token(f: ScopeFrame) -> CancelToken
+  impl std.Show for std.tasks.Cancelled
+  impl std.Show for std.tasks.NoError
+  impl std.Show for std.tasks.Timeout
+  pub layer SimClock: std.sys.Clock
+  pub const TASK_BOX_CANCELLED: u64
+  pub const TASK_BOX_DONE: u64
+  pub const TASK_BOX_INTERRUPTED: u64
+  pub const TASK_BOX_PAYLOAD: u64
+  pub linear struct Task<T, E>
+  pub fn Task.cancel<T, E>(move t: Task<T, E>) needs { Tasks }
+  pub fn Task.id<T: ?Discard, E>(t: Task<T, E>) -> u64
+  pub fn Task.join<T: ?Discard, E>(move t: Task<T, E>) -> std.Result<T, E> needs { Tasks }
+  pub fn Task.join_ok<T: ?Discard>(move t: Task<T, NoError>) -> T needs { Tasks }
+  pub struct TaskCell
+  pub service Tasks
+  pub layer std.tasks.Tasks.Deterministic: Tasks
+  pub struct Timeout
+  pub fn all_n<T: std.Portable, E: std.Portable>(n: u64, max_concurrency: u64, f: |u64| -> std.Result<T, E> from {}) -> std.Result<Vec<T>, E> needs { Tasks } requires max_concurrency > 0u64
+  pub fn fiber_join(id: u64)
+  pub fn fiber_now() -> u64
+  pub fn fiber_seed(seed: u64)
+  pub fn fiber_sleep(ns: u64)
+  pub fn fiber_spawn(job: || -> ()) -> u64
+  pub fn fiber_yield()
+  pub fn for_n_bounded<T: std.Portable>(n: u64, max_concurrency: u64, f: |u64| -> T from {}) -> Vec<T> needs { Tasks } requires max_concurrency > 0u64
+  pub fn for_n_unordered(n: u64, max_concurrency: u64, f: |u64| -> () from {}) needs { Tasks } requires max_concurrency > 0u64
+  pub fn job_id() -> u64
+  pub fn par_for<T>(items: [T], f: |T| -> () from {}) needs { Tasks }
+  pub fn par_for_chunks_mut<T: std.Portable>(mut items: [T], chunk_len: u64, f: |u64, mut [T]| -> () from {}) needs { Tasks }
+  pub fn par_map<T: ?Discard, U>(items: [T], f: |T| -> U from {}) -> Vec<U> needs { Tasks }
+  pub fn par_map_dynamic<T: std.Shareable, U: std.Portable>(items: [T], chunk_len: u64, f: |T| -> U from {}) -> Vec<U> needs { Tasks }
+  pub fn parallel_for(workers: u64, f: |u64| -> () from {}) needs { Tasks }
+  pub fn race_n_ok<T: std.Portable, E: std.Portable>(n: u64, max_concurrency: u64, f: |u64| -> std.Result<T, E> from {}) -> std.Result<T, E> needs { Tasks } requires n > 0u64 && max_concurrency > 0u64
+  pub fn run_workers<T>(workers: u64, run_one: |u64| -> T from {}) -> Vec<T> needs { Tasks }
+  pub fn scope_cancelled() -> bool
+  pub fn scope_token() -> CancelToken needs { Tasks }
+  pub fn scope_watches(tok: CancelToken) -> bool
+  pub fn sleep(d: std.time.Duration) needs { Tasks } fails { Cancelled }

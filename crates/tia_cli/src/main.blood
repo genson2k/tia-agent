@@ -1,0 +1,301 @@
+namespace tia_cli
+
+// ============================================================================
+// TIA-Agent CLI entry: --help, --version, --demo, --tui, --print, --rpc
+// ============================================================================
+
+pub fn demo_snapshot() -> str {
+    let state: tia_tui.TuiState = tia_tui.TuiState.demo()
+    let _ = tia_tui.update(mut state, tia_tui.TuiMsg.ToggleDrawer)
+    for _ in 0..15u64 {
+        let _ = tia_tui.update(mut state, tia_tui.TuiMsg.Tick { dt_ms: 16u64 })
+    }
+    tia_tui.render_snapshot(state, 100u16, 28u16)
+}
+
+priv fn help_text() -> str {
+    r#"TIA-Agent — Cyber-Neon native coding agent (Blood v0.0.25)
+
+USAGE:
+  tia [OPTIONS]
+
+MODES:
+  --print <prompt>        Run one agentic turn and print reply + telemetry
+  --rpc                   Run headless NDJSON RPC loop on stdin/stdout
+  --demo                  Render a live stepped Cyber-Neon TUI snapshot
+  --tui                   Launch the interactive Cyber-Neon TUI
+  -h, --help              Show this help
+  -v, --version           Show version
+
+PROVIDER OPTIONS:
+  --mock                  Force deterministic Mock LLM provider
+  --model <name>          Model name (default: gpt-4o-mini)
+  --base-url <url>        Override provider base URL
+  --protocol openai|anthropic
+  --plugin <file.lua>     Load a sandboxed Lua plugin at startup
+
+ENVIRONMENT:
+  OPENAI_API_KEY          Enables live OpenAI Chat Completions
+  ANTHROPIC_API_KEY       Enables live Anthropic Messages
+
+EXAMPLES:
+  tia --demo
+  tia --print "Inspect and patch the project" --plugin plugins/example_audit.lua
+  echo '{"cmd":"status"}' | tia --rpc
+"#
+}
+
+priv fn env_key(name: str) -> str needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(v) => if v.is_empty() { "" } else { v },
+        .None => "",
+    }
+}
+
+priv fn make_runtime(
+    mock_flag: bool,
+    protocol: str,
+    model: str,
+    base_url: str,
+    plugin_path: str,
+) -> (AgentRuntime, bool, str) needs { std.sys.Env, std.sys.Fs } fails { tia_dynamic.PluginError } {
+    let key: str = if protocol == "anthropic" {
+        env_key("ANTHROPIC_API_KEY")
+    } else {
+        let openai_k = env_key("OPENAI_API_KEY")
+        if !openai_k.is_empty() {
+            openai_k
+        } else {
+            env_key("FW_API_KEY")
+        }
+    }
+    let resolved_base: str = if !base_url.is_empty() {
+        base_url.clone()
+    } else if protocol != "anthropic" && env_key("OPENAI_API_KEY").is_empty() && !env_key("FW_API_KEY").is_empty() {
+        env_key("FIREWORKS_BASE_URL")
+    } else {
+        ""
+    }
+    let resolved_model: str = if !model.is_empty() {
+        model.clone()
+    } else if protocol != "anthropic" && env_key("OPENAI_API_KEY").is_empty() && !env_key("FIREWORKS_MODEL").is_empty() {
+        env_key("FIREWORKS_MODEL")
+    } else {
+        "gpt-4o-mini"
+    }
+    let use_mock: bool = mock_flag || key.is_empty()
+    let wire: tia_llm.WireProtocol = if use_mock {
+        .Mock
+    } else if protocol == "anthropic" {
+        .AnthropicMessages
+    } else {
+        .OpenAiChat
+    }
+    let provider: tia_llm.ProviderConfig = tia_llm.ProviderConfig {
+        protocol: wire,
+        base_url: resolved_base,
+        api_key: if use_mock { "" } else { key.clone() },
+        model: resolved_model,
+        max_tokens: 1024u64,
+        temperature_milli: 200u64,
+    }
+    let budget: tia_core.BudgetConfig = tia_core.BudgetConfig {
+        max_tokens: 128000u64,
+        reserve_output_tokens: 8192u64,
+        decay_lambda: 0.05,
+        head_lines: 20u64,
+        tail_lines: 20u64,
+    }
+    let cfg: RuntimeConfig = RuntimeConfig {
+        system_prompt: "You are TIA, a concise native coding agent with typed-effect tools.",
+        provider: provider,
+        budget: budget,
+        max_tool_rounds: 8u64,
+        plugin_max_steps: 200000u64,
+    }
+    let rt: AgentRuntime = AgentRuntime.new(move cfg)?
+    let plugin_err: str = ""
+    if !plugin_path.is_empty() {
+        let src: str = try {
+            std.sys.Fs.read_text(plugin_path)?
+        } catch {
+            std.sys.IoError { .. } => "",
+            std.Malformed { .. } => "",
+        }
+        if !src.is_empty() {
+            plugin_err = try {
+                load_lua_plugin(mut rt, "cli-plugin", src)?
+                ""
+            } catch {
+                e => "$e"
+            }
+        }
+    }
+    return (rt, use_mock, plugin_err)
+}
+
+priv fn print_report(report: TurnReport) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let out: str = "${report.reply}\n[tia] phase=${tia_core.phase_name(report.final_phase)} waves=${report.waves_executed} tools=${report.tool_calls_executed} denied=${report.tool_calls_denied} compacted=${report.compacted} in=${report.usage.input_tokens} out=${report.usage.output_tokens}\n"
+    std.sys.Stdio.write_out(out)?
+}
+
+priv fn read_stdin_text() -> str needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Stdio.read_in(mut buf)?
+        if n == 0u64 {
+            break
+        }
+    }
+    try { buf.to_str()? } catch { std.Malformed { .. } => "" }
+}
+
+priv fn run_rpc_loop(
+    mut rt: AgentRuntime,
+    input: str,
+) -> u8 needs { tia_llm.LlmProvider, std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let lines: Vec<str> = input.lines()
+    for line in lines {
+        let trimmed: str = line.trim().clone()
+        if !trimmed.is_empty() {
+            let (out, quit): (str, bool) = handle_rpc_line(mut rt, trimmed.clone())
+            std.sys.Stdio.write_out(out)?
+            std.sys.Stdio.write_out("\n")?
+            if quit {
+                break
+            }
+        }
+    }
+    0u8
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { http.Client.Host, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
+        let args: Vec<str> = std.os.args()
+        let show_help: bool = false
+        let show_version: bool = false
+        let demo: bool = false
+        let tui: bool = false
+        let rpc: bool = false
+        let mock: bool = false
+        let mode: str = ""
+        let prompt: str = ""
+        let model: str = ""
+        let base_url: str = ""
+        let protocol: str = "openai"
+        let plugin_path: str = ""
+
+        let i: u64 = 0u64
+        while i < args.len() {
+            let a: str = args[i].clone()
+            if a == "--help" || a == "-h" {
+                show_help = true
+            } else if a == "--version" || a == "-v" {
+                show_version = true
+            } else if a == "--demo" {
+                demo = true
+            } else if a == "--tui" {
+                tui = true
+            } else if a == "--rpc" {
+                rpc = true
+            } else if a == "--mock" {
+                mock = true
+            } else if a == "--print" {
+                if i + 1u64 < args.len() {
+                    i += 1u64
+                    prompt = args[i].clone()
+                    mode = "print"
+                } else {
+                    std.sys.Stdio.write_out("error: --print requires a prompt argument\n")?
+                    return 2u8
+                }
+            } else if a == "--model" {
+                if i + 1u64 < args.len() {
+                    i += 1u64
+                    model = args[i].clone()
+                }
+            } else if a == "--base-url" {
+                if i + 1u64 < args.len() {
+                    i += 1u64
+                    base_url = args[i].clone()
+                }
+            } else if a == "--protocol" {
+                if i + 1u64 < args.len() {
+                    i += 1u64
+                    protocol = args[i].clone()
+                }
+            } else if a == "--plugin" {
+                if i + 1u64 < args.len() {
+                    i += 1u64
+                    plugin_path = args[i].clone()
+                }
+            }
+            i += 1u64
+        }
+
+        if show_help {
+            std.sys.Stdio.write_out(help_text())?
+            return 0u8
+        }
+        if show_version {
+            std.sys.Stdio.write_out("tia 0.1.0 (Blood v0.0.25 native coding agent)\n")?
+            return 0u8
+        }
+        if demo {
+            std.sys.Stdio.write_out(demo_snapshot())?
+            std.sys.Stdio.write_out("\n")?
+            return 0u8
+        }
+        if tui {
+            let state: tia_tui.TuiState = tia_tui.TuiState.demo()
+            return tia_tui.run_interactive(mut state)
+        }
+        if mode == "print" || rpc {
+            let built: Result<(AgentRuntime, bool, str), tia_dynamic.PluginError> =
+                try make_runtime(mock, protocol.clone(), model.clone(), base_url.clone(), plugin_path.clone())
+            let pair: (AgentRuntime, bool, str) = match built {
+                .Ok(p) => p,
+                .Err(e) => {
+                    std.sys.Stdio.write_out("runtime init failed: $e\n")?
+                    return 1u8
+                },
+            }
+            let rt: AgentRuntime = pair.0
+            let use_mock: bool = pair.1
+            let plugin_err: str = pair.2
+            defer rt.close()
+            if !plugin_err.is_empty() {
+                std.sys.Stdio.write_out("plugin load failed: $plugin_err\n")?
+            }
+            if mode == "print" {
+                if use_mock {
+                    provide { tia_llm.LlmProvider.Mock } {
+                        let report: TurnReport = run_turn(mut rt, prompt.clone())
+                        print_report(report)?
+                    }
+                } else {
+                    provide { tia_llm.LlmProvider.Http } {
+                        let report: TurnReport = run_turn(mut rt, prompt.clone())
+                        print_report(report)?
+                    }
+                }
+                return 0u8
+            }
+            let input: str = read_stdin_text()?
+            let code: u8 = if use_mock {
+                provide { tia_llm.LlmProvider.Mock } {
+                    run_rpc_loop(mut rt, input.clone())?
+                }
+            } else {
+                provide { tia_llm.LlmProvider.Http } {
+                    run_rpc_loop(mut rt, input.clone())?
+                }
+            }
+            return code
+        }
+
+        std.sys.Stdio.write_out(help_text())?
+        std.sys.Stdio.write_out("\nHint: try `tia --demo` for a live stepped Neon TUI snapshot.\n")?
+        0u8
+    }
+}

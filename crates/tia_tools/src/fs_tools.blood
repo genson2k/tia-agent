@@ -1,0 +1,221 @@
+namespace tia_tools
+
+// ============================================================================
+// Filesystem, patch, grep and fuzzy-find tools
+// ============================================================================
+
+@derive(Eq, Show)
+pub enum ToolError {
+    Io { detail: str },
+    Patch { detail: str },
+    Regex { detail: str },
+    InvalidArgs { detail: str },
+    CapabilityDenied { cap: str },
+    ProcessFail { code: i64, detail: str },
+}
+
+priv fn join_path(a: str, b: str) -> str {
+    if a.is_empty() {
+        return b.clone()
+    }
+    let out: str = a.clone()
+    if !out.ends_with("/") {
+        out.push("/")
+    }
+    out.push(b)
+    out
+}
+
+priv fn read_text_tool(path: str) -> str needs { std.sys.Fs } fails { ToolError } {
+    let bytes: Vec<u8> = try {
+        std.sys.Fs.read(path)?
+    } catch {
+        std.sys.IoError { .. } => fail .Io { detail: "failed to read $path" },
+    }
+    let i: u64 = 0u64
+    while i < bytes.len() {
+        if bytes[i] == 0u8 {
+            fail .InvalidArgs { detail: "binary file contains NUL byte: $path" }
+        }
+        i += 1u64
+    }
+    let text: str = try {
+        std.text.from_utf8(bytes)?
+    } catch {
+        std.Malformed { .. } => fail .Io { detail: "invalid UTF-8 in $path" },
+    }
+    text
+}
+
+pub fn read_file_windowed(
+    path: str,
+    start_line: u64,
+    max_lines: u64,
+) -> str needs { std.sys.Fs } fails { ToolError } {
+    let text: str = read_text_tool(path)?
+    let lines: Vec<str> = text.lines()
+    let total: u64 = lines.len()
+    let first: u64 = if start_line == 0u64 { 1u64 } else { start_line }
+    let out: str = ""
+    if total == 0u64 {
+        out.push("... [empty file: 0 total lines] ...")
+        return out
+    }
+    let start_idx: u64 = if first > total { total } else { first - 1u64 }
+    let end_idx: u64 = if start_idx + max_lines > total { total } else { start_idx + max_lines }
+    let i: u64 = start_idx
+    while i < end_idx {
+        if i > start_idx {
+            out.push("\n")
+        }
+        std.text.push_u64(mut out, i + 1u64)
+        out.push(": ")
+        out.push(lines[i])
+        i += 1u64
+    }
+    if start_idx > 0u64 || end_idx < total {
+        out.push("\n... [showing lines ${first}..${end_idx} of $total total lines] ...")
+    }
+    out
+}
+
+pub fn write_file_checked(
+    path: str,
+    content: str,
+) -> str needs { std.sys.Fs } fails { ToolError } {
+    try {
+        std.sys.write_text(path, content)?
+    } catch {
+        std.sys.IoError { .. } => fail .Io { detail: "failed to write $path" },
+    }
+    let bytes: u64 = content.len()
+    let lines: u64 = content.lines().len()
+    "wrote $bytes bytes ($lines lines) to $path"
+}
+
+pub fn edit_file_patched(
+    path: str,
+    hunks: [tia_core.PatchHunk],
+) -> PatchOutcome needs { std.sys.Fs } fails { ToolError } {
+    let original: str = read_text_tool(path)?
+    let outcome: PatchOutcome = try {
+        apply_multi_hunk(original, path, hunks, 850u64, 100u64)?
+    } catch {
+        e => fail .Patch { detail: "$e" },
+    }
+    try {
+        std.sys.write_text(path, outcome.new_content)?
+    } catch {
+        std.sys.IoError { .. } => fail .Io { detail: "failed to write $path" },
+    }
+    outcome
+}
+
+pub fn grep_files(
+    root: str,
+    pattern: str,
+    max_matches: u64,
+) -> str needs { std.sys.Fs } fails { ToolError } {
+    let matcher: regex.Matcher = try {
+        regex.Matcher.compile(pattern, regex.CompileOptions {})?
+    } catch {
+        regex.Refused { .. } => fail .Regex { detail: "invalid regex pattern: $pattern" },
+    }
+    let stack: Vec<str> = Vec.new<str>()
+    stack.push(root.clone())
+    let out: str = ""
+    let total: u64 = 0u64
+    let done: bool = false
+    while stack.len() > 0u64 && !done {
+        let dir: str = stack.pop() ?? ""
+        let entries: Vec<std.sys.DirEntry> = try {
+            std.sys.Fs.list(dir)?
+        } catch {
+            std.sys.IoError { .. } => fail .Io { detail: "failed to list $dir" },
+        }
+        let ei: u64 = 0u64
+        while ei < entries.len() && !done {
+            let name: str = entries[ei].name.clone()
+            let is_dir: bool = entries[ei].kind is .Dir
+            let is_file: bool = entries[ei].kind is .File
+            let path: str = join_path(dir, name)
+            if is_dir {
+                if !name.starts_with(".") {
+                    stack.push(path)
+                }
+            } else if is_file {
+                let content: str = read_text_tool(path) ?? ""
+                let lines: Vec<str> = content.lines()
+                let li: u64 = 0u64
+                while li < lines.len() && !done {
+                    let line: str = lines[li]
+                    if regex.is_match(matcher, line) {
+                        if !out.is_empty() {
+                            out.push("\n")
+                        }
+                        out.push(path)
+                        out.push(":")
+                        std.text.push_u64(mut out, li + 1u64)
+                        out.push(":")
+                        out.push(line)
+                        total += 1u64
+                        if max_matches > 0u64 && total >= max_matches {
+                            done = true
+                        }
+                    }
+                    li += 1u64
+                }
+            }
+            ei += 1u64
+        }
+    }
+    out
+}
+
+pub fn find_files(
+    root: str,
+    query: str,
+    max_results: u64,
+) -> Vec<str> needs { std.sys.Fs } fails { ToolError } {
+    let stack: Vec<(str, str)> = Vec.new<(str, str)>()
+    stack.push((root.clone(), ""))
+    let rel_paths: Vec<str> = Vec.new<str>()
+    let full_paths: Vec<str> = Vec.new<str>()
+    while stack.len() > 0u64 {
+        let top: (str, str) = stack.pop() ?? ("", "")
+        let dir: str = top.0
+        let rel_dir: str = top.1
+        let entries: Vec<std.sys.DirEntry> = try {
+            std.sys.Fs.list(dir)?
+        } catch {
+            std.sys.IoError { .. } => fail .Io { detail: "failed to list $dir" },
+        }
+        let ei: u64 = 0u64
+        while ei < entries.len() {
+            let name: str = entries[ei].name.clone()
+            let is_dir: bool = entries[ei].kind is .Dir
+            let is_file: bool = entries[ei].kind is .File
+            let path: str = join_path(dir, name)
+            let rel: str = join_path(rel_dir, name)
+            if is_dir {
+                if !name.starts_with(".") {
+                    stack.push((path, rel))
+                }
+            } else if is_file {
+                rel_paths.push(rel)
+                full_paths.push(path)
+            }
+            ei += 1u64
+        }
+    }
+    let matcher: fuzzy.Matcher = fuzzy.Matcher.new(.Smart)
+    let ranked: Vec<fuzzy.Ranked> = matcher.rank_lines(query, rel_paths, max_results, .Fuzzy)
+    let out: Vec<str> = Vec.new<str>()
+    for r in ranked {
+        let idx: u64 = r.index
+        if idx < full_paths.len() {
+            out.push(full_paths[idx].clone())
+        }
+    }
+    out
+}

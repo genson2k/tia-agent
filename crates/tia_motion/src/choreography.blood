@@ -1,0 +1,160 @@
+namespace tia_motion
+
+// ============================================================================
+// Spring-Physics UI Motion Choreography (pure, zero FFI, built on pkg/motion)
+// ============================================================================
+
+/// Holds every spring-driven UI animation channel for the Neon TUI.
+/// Retargeting any channel mid-flight preserves its exact position and velocity.
+pub struct MotionState {
+    /// Side drawer width in terminal columns (`0 .. target_cols`).
+    pub drawer_width: motion.Value,
+    /// Command palette open amount (`0.0 .. 1.0`).
+    pub palette_open: motion.Value,
+    /// Toast notification slide-in amount (`0.0 .. 1.0`).
+    pub toast_slide: motion.Value,
+    /// Diff reveal progress (`0.0 .. 1.0`), drives staggered hunk visibility.
+    pub diff_reveal: motion.Value,
+    /// Context-window meter fill (`0.0 .. 1.0`).
+    pub context_fill: motion.Value,
+    /// Total simulated elapsed time in seconds.
+    pub elapsed_s: f64,
+    /// Whether any animation channel is still in flight after the last tick.
+    pub active_animations: bool,
+}
+
+/// A fresh motion state with every channel at rest.
+pub fn MotionState.new() -> MotionState {
+    MotionState {
+        drawer_width: motion.rest(0.0),
+        palette_open: motion.rest(0.0),
+        toast_slide: motion.rest(0.0),
+        diff_reveal: motion.rest(0.0),
+        context_fill: motion.rest(0.0),
+        elapsed_s: 0.0,
+        active_animations: false,
+    }
+}
+
+/// Slide the side drawer open to `target_cols` columns.
+pub fn open_drawer(mut m: MotionState, target_cols: f32) {
+    if std.f32.is_finite(target_cols) && target_cols > 0.0 {
+        motion.retarget(mut m.drawer_width, target_cols)
+    } else {
+        motion.retarget(mut m.drawer_width, 0.0)
+    }
+}
+
+/// Slide the side drawer closed to zero columns.
+pub fn close_drawer(mut m: MotionState) {
+    motion.retarget(mut m.drawer_width, 0.0)
+}
+
+/// Open the command palette / modal.
+pub fn open_palette(mut m: MotionState) {
+    motion.retarget(mut m.palette_open, 1.0)
+}
+
+/// Close the command palette / modal.
+pub fn close_palette(mut m: MotionState) {
+    motion.retarget(mut m.palette_open, 0.0)
+}
+
+/// Slide a toast notification in from the top-right edge.
+pub fn trigger_toast(mut m: MotionState) {
+    motion.retarget(mut m.toast_slide, 1.0)
+}
+
+/// Dismiss the current toast notification.
+pub fn dismiss_toast(mut m: MotionState) {
+    motion.retarget(mut m.toast_slide, 0.0)
+}
+
+/// Start (or restart) the staggered diff hunk reveal.
+pub fn trigger_diff_reveal(mut m: MotionState) {
+    motion.retarget(mut m.diff_reveal, 1.0)
+}
+
+/// Set the context-window fill ratio (`0.0 .. 1.0`).
+pub fn set_context_ratio(mut m: MotionState, ratio: f32) {
+    let r: f32 = if !(ratio > 0.0) { 0.0 } else if ratio >= 1.0 { 1.0 } else { ratio }
+    motion.retarget(mut m.context_fill, r)
+}
+
+priv fn drawer_spring(m: MotionState) -> motion.Spring {
+    if m.drawer_width.to > 0.0 { motion.GLIDE.enter } else { motion.SNAP.exit }
+}
+
+priv fn palette_spring(m: MotionState) -> motion.Spring {
+    if m.palette_open.to > 0.5 { motion.POP.enter } else { motion.POP.exit }
+}
+
+priv fn toast_spring(m: MotionState) -> motion.Spring {
+    if m.toast_slide.to > 0.5 { motion.SNAP.enter } else { motion.SNAP.exit }
+}
+
+/// Advance every spring by `dt_s` seconds. Returns whether any spring is still moving.
+pub fn tick(mut m: MotionState, dt_s: f32) -> bool {
+    let dt: f32 = if std.f32.is_finite(dt_s) && dt_s > 0.0 { dt_s } else { 0.0 }
+    let ds: motion.Spring = drawer_spring(m)
+    let ps: motion.Spring = palette_spring(m)
+    let ts: motion.Spring = toast_spring(m)
+
+    let a: bool = motion.advance(mut m.drawer_width, ds, dt, 0.25)
+    let b: bool = motion.advance(mut m.palette_open, ps, dt, 0.002)
+    let c: bool = motion.advance(mut m.toast_slide, ts, dt, 0.002)
+    let d: bool = motion.advance(mut m.diff_reveal, motion.SETTLE.enter, dt, 0.002)
+    let e: bool = motion.advance(mut m.context_fill, motion.SETTLE.enter, dt, 0.002)
+
+    m.elapsed_s += dt.to_f64()
+    let moving: bool = a || b || c || d || e
+    m.active_animations = moving
+    moving
+}
+
+/// The side drawer's current width in whole terminal columns.
+pub fn drawer_cols(m: MotionState) -> u64 {
+    let x: f32 = m.drawer_width.x
+    if !(x > 0.0) { return 0 }
+    let r: f32 = std.f32.round(x)
+    if !(r > 0.0) { 0 } else { r.to_u64() }
+}
+
+/// The command palette's current height in rows (`0 .. max_rows`).
+pub fn palette_height(m: MotionState, max_rows: u64) -> u64 {
+    if max_rows == 0 { return 0 }
+    let x: f32 = m.palette_open.x
+    let c: f32 = if !(x > 0.0) { 0.0 } else if x >= 1.0 { 1.0 } else { x }
+    let rows: f32 = std.f32.round(c * max_rows.to_f32())
+    if !(rows > 0.0) { return 0 }
+    let n: u64 = rows.to_u64()
+    if n > max_rows { max_rows } else { n }
+}
+
+/// Visibility of diff hunk `hunk_index` of `total_hunks` at the current reveal progress,
+/// using `motion.Ease.crisp()` with a staggered per-hunk delay.
+pub fn hunk_visibility(m: MotionState, hunk_index: u64, total_hunks: u64) -> f32 {
+    if total_hunks == 0 { return 1.0 }
+    if hunk_index >= total_hunks { return 0.0 }
+    let p: f32 = m.diff_reveal.x
+    let progress: f32 = if !(p > 0.0) { 0.0 } else if p >= 1.0 { 1.0 } else { p }
+    if progress <= 0.0 { return 0.0 }
+    if total_hunks == 1 {
+        return motion.ease_at(motion.Ease.crisp(), progress)
+    }
+    let denom: f32 = (total_hunks - 1).to_f32()
+    let delay: f32 = (hunk_index.to_f32() / denom) * 0.5
+    let window: f32 = 0.5
+    let local: f32 = (progress - delay) / window
+    let u: f32 = if !(local > 0.0) { 0.0 } else if local >= 1.0 { 1.0 } else { local }
+    motion.ease_at(motion.Ease.crisp(), u)
+}
+
+/// Whether any animation channel is currently in flight.
+pub fn is_animating(m: MotionState) -> bool {
+    motion.moving(m.drawer_width)
+        || motion.moving(m.palette_open)
+        || motion.moving(m.toast_slide)
+        || motion.moving(m.diff_reveal)
+        || motion.moving(m.context_fill)
+}

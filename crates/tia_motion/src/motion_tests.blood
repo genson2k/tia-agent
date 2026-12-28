@@ -1,0 +1,238 @@
+namespace tia_motion
+
+// ============================================================================
+// Motion & Telemetry Tests
+// ============================================================================
+
+priv fn approx(a: f32, b: f32, eps: f32) -> bool {
+    (a - b).abs() <= eps
+}
+
+test "spring retarget preserves position and velocity without snapping" {
+    let m: MotionState = MotionState.new()
+    open_drawer(mut m, 40.0)
+    for i in 0..8 {
+        tick(mut m, 1.0 / 60.0)
+    }
+    let x0: f32 = m.drawer_width.x
+    let v0: f32 = m.drawer_width.v
+    assert x0 > 0.0
+    assert v0 > 0.0
+
+    // Reverse mid-flight: position and velocity must be untouched by retarget.
+    close_drawer(mut m)
+    assert m.drawer_width.x == x0
+    assert m.drawer_width.v == v0
+    assert m.drawer_width.to == 0.0
+
+    // Palette POP also preserves state across retarget.
+    open_palette(mut m)
+    for i in 0..5 {
+        tick(mut m, 1.0 / 60.0)
+    }
+    let px: f32 = m.palette_open.x
+    let pv: f32 = m.palette_open.v
+    assert px > 0.0
+    close_palette(mut m)
+    assert m.palette_open.x == px
+    assert m.palette_open.v == pv
+    assert m.palette_open.to == 0.0
+}
+
+test "all springs settle within finite frames" {
+    let m: MotionState = MotionState.new()
+    open_drawer(mut m, 32.0)
+    open_palette(mut m)
+    trigger_toast(mut m)
+    trigger_diff_reveal(mut m)
+    set_context_ratio(mut m, 0.75)
+
+    let moving: bool = true
+    let frames: u64 = 0
+    loop (i: u64 = 0) {
+        if i >= 1800 || !moving { break }
+        moving = tick(mut m, 1.0 / 60.0)
+        frames += 1
+        continue(i + 1)
+    }
+    assert !moving
+    assert frames < 1800
+    assert !is_animating(m)
+    assert !m.active_animations
+    assert drawer_cols(m) == 32
+    assert palette_height(m, 12) == 12
+    assert approx(m.palette_open.x, 1.0, 0.01)
+    assert approx(m.toast_slide.x, 1.0, 0.01)
+    assert approx(m.diff_reveal.x, 1.0, 0.01)
+    assert approx(m.context_fill.x, 0.75, 0.01)
+    assert m.elapsed_s > 0.0
+
+    // Closing channels also settles.
+    close_drawer(mut m)
+    close_palette(mut m)
+    dismiss_toast(mut m)
+    set_context_ratio(mut m, 0.0)
+    let closing: bool = true
+    loop (i: u64 = 0) {
+        if i >= 1800 || !closing { break }
+        closing = tick(mut m, 1.0 / 60.0)
+        continue(i + 1)
+    }
+    assert !closing
+    assert drawer_cols(m) == 0
+    assert palette_height(m, 12) == 0
+    assert approx(m.palette_open.x, 0.0, 0.01)
+    assert approx(m.toast_slide.x, 0.0, 0.01)
+    assert approx(m.context_fill.x, 0.0, 0.01)
+}
+
+test "staggered hunk_visibility increases monotonically with reveal progress" {
+    let m: MotionState = MotionState.new()
+    trigger_diff_reveal(mut m)
+
+    // Advance until reveal is partway through.
+    loop (i: u64 = 0) {
+        if m.diff_reveal.x >= 0.3 || i >= 600 { break }
+        tick(mut m, 1.0 / 60.0)
+        continue(i + 1)
+    }
+    assert m.diff_reveal.x > 0.0
+
+    let total: u64 = 4
+    let v0: f32 = hunk_visibility(m, 0, total)
+    let v1: f32 = hunk_visibility(m, 1, total)
+    let v2: f32 = hunk_visibility(m, 2, total)
+    let v3: f32 = hunk_visibility(m, 3, total)
+    assert v0 >= v1
+    assert v1 >= v2
+    assert v2 >= v3
+    assert v0 > v1
+
+    // Each hunk's visibility never decreases as the reveal advances.
+    let before: f32 = hunk_visibility(m, 1, total)
+    loop (i: u64 = 0) {
+        if !is_animating(m) || i >= 1200 { break }
+        tick(mut m, 1.0 / 60.0)
+        continue(i + 1)
+    }
+    let after: f32 = hunk_visibility(m, 1, total)
+    assert after >= before
+    assert approx(after, 1.0, 0.001)
+    assert approx(hunk_visibility(m, 0, total), 1.0, 0.001)
+    assert approx(hunk_visibility(m, 3, total), 1.0, 0.001)
+
+    // Single hunk and empty cases.
+    assert approx(hunk_visibility(m, 0, 0), 1.0, 0.001)
+    assert approx(hunk_visibility(m, 0, 1), 1.0, 0.001)
+}
+
+test "StreamPacer drains Vietnamese and emoji UTF-8 safely and reconstructs input" {
+    let p: StreamPacer = StreamPacer.new()
+    push_chunk(mut p, "Xin chào ")
+    push_chunk(mut p, "thế giới 👋 ")
+    push_chunk(mut p, "🌊👨‍👩‍👧‍👦 ")
+    push_chunk(mut p, "tiếng Việt có dấu")
+
+    let expected: str = "Xin chào thế giới 👋 🌊👨‍👩‍👧‍👦 tiếng Việt có dấu"
+    assert pending_len(p) > 0
+
+    let out: str = ""
+    let frames: u64 = 0
+    loop (i: u64 = 0) {
+        if pending_len(p) == 0 || i >= 6000 { break }
+        let chunk: str = drain_frame(mut p, 1.0 / 60.0)
+        out.push(chunk)
+        frames += 1
+        continue(i + 1)
+    }
+    assert pending_len(p) == 0
+    assert frames > 1
+    assert frames < 6000
+    assert out == expected
+    assert drain_frame(mut p, 1.0 / 60.0) == ""
+
+    // Flush-all path also reconstructs exact text.
+    let p2: StreamPacer = StreamPacer.new()
+    push_chunk(mut p2, "đầu ")
+    push_chunk(mut p2, "🚀 cuối")
+    assert pending_len(p2) == 10
+    let rest: str = flush_all(mut p2)
+    assert rest == "đầu 🚀 cuối"
+    assert pending_len(p2) == 0
+    assert flush_all(mut p2) == ""
+}
+
+test "SmoothCounter converges to target and formats rate" {
+    let c: SmoothCounter = SmoothCounter.new()
+    set_target(mut c, 1234.0)
+    let moving: bool = true
+    let frames: u64 = 0
+    loop (i: u64 = 0) {
+        if i >= 1200 || !moving { break }
+        moving = step(mut c, 1.0 / 60.0)
+        frames += 1
+        continue(i + 1)
+    }
+    assert !moving
+    assert frames < 1200
+    assert display_u64(c) == 1234
+    let rate: str = format_rate(c)
+    assert rate.contains("tok/s")
+    assert rate.contains("1234.0")
+
+    // Mid-flight retarget preserves position and velocity.
+    set_target(mut c, 5000.0)
+    for i in 0..10 {
+        step(mut c, 1.0 / 60.0)
+    }
+    let x0: f32 = c.value.x
+    let v0: f32 = c.value.v
+    set_target(mut c, 10.0)
+    assert c.value.x == x0
+    assert c.value.v == v0
+    assert c.value.to == 10.0
+
+    let down: bool = true
+    loop (i: u64 = 0) {
+        if i >= 1200 || !down { break }
+        down = step(mut c, 1.0 / 60.0)
+        continue(i + 1)
+    }
+    assert !down
+    assert display_u64(c) == 10
+}
+
+test "spinner themes, shimmer, and progress bar glyphs behave cleanly" {
+    // Spinners cycle through valid non-empty frames.
+    let a: str = spinner_frame(.Orbital, 0.0)
+    let b: str = spinner_frame(.Orbital, 0.1)
+    let c: str = spinner_frame(.BraillePulse, 0.0)
+    let d: str = spinner_frame(.NeonWave, 0.2)
+    let e: str = spinner_frame(.HexMatrix, 0.3)
+    assert !a.is_empty()
+    assert !b.is_empty()
+    assert !c.is_empty()
+    assert !d.is_empty()
+    assert !e.is_empty()
+    assert a != b
+
+    // Shimmer stays in 0..1 and is a smooth harmonic wave.
+    for i in 0..64 {
+        let ph: f32 = neon_shimmer_phase(i.to_f64() * 0.05, 1.5)
+        assert ph >= 0.0
+        assert ph <= 1.0
+    }
+    assert approx(neon_shimmer_phase(0.0, 1.0), 0.5, 0.0001)
+    assert neon_shimmer_phase(0.25, 1.0) > neon_shimmer_phase(0.0, 1.0)
+
+    // Progress bars: 0.0, 0.5, 1.0 and sub-cell blocks.
+    assert progress_bar_glyphs(0.0, 8) == "        "
+    assert progress_bar_glyphs(0.5, 8) == "████    "
+    assert progress_bar_glyphs(1.0, 8) == "████████"
+    assert progress_bar_glyphs(0.5, 1) == "▌"
+    assert progress_bar_glyphs(0.125, 1) == "▏"
+    assert progress_bar_glyphs(0.9375, 1) == "▉"
+    assert progress_bar_glyphs(0.0, 0) == ""
+    assert progress_bar_glyphs(2.0, 4) == "████"
+    assert progress_bar_glyphs(-1.0, 4) == "    "
+}

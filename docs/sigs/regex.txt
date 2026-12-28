@@ -1,0 +1,271 @@
+.blood/pkgs/e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d/aho.blood:
+  pub struct AhoCorasick
+  pub fn AhoCorasick.find_at(a: AhoCorasick, m: Matcher, d: [u8], from: u64) -> Option<Span>
+  pub fn AhoCorasick.find_at_mode(a: AhoCorasick, m: Matcher, d: [u8], from: u64, longest: bool) -> Option<Span>
+  pub fn AhoCorasick.find_bytes_at(a: AhoCorasick, d: [u8], from: u64) -> Option<Span>
+  pub fn AhoCorasick.find_candidate_at(a: AhoCorasick, m: Matcher, d: [u8], from: u64) -> u64
+  pub fn AhoCorasick.len(a: AhoCorasick) -> u64
+  pub fn AhoCorasick.min_len(a: AhoCorasick) -> u64
+  impl Eq for regex.AcBoundPolicy
+  impl Eq for regex.AcBounds
+  impl Eq for regex.AcFoldTwins
+  impl Eq for regex.AcTie
+  pub fn regex.aho_build(needles: Vec<str>) -> Option<AhoCorasick>
+  pub fn regex.aho_build_fold(needles: Vec<str>, fold: bool) -> Option<AhoCorasick>
+.blood/pkgs/e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d/fast_lit.blood:
+  pub const FAST_SPARE_LIMIT: u64
+  pub struct FastIcasePair
+  pub struct FastLitPair
+  pub struct FastLitRepl
+  pub fn fast_icase_find_from(src: [u8], from: u64, starts: u64, needle: [u8], ip: FastIcasePair) -> u64
+  pub fn fast_icase_pair_from(needle: [u8], k1: u64, k2: u64, c1: u8, m1: u8, c2: u8, m2: u8) -> FastIcasePair
+  pub fn fast_icase_pair_new(needle: [u8]) -> FastIcasePair
+  pub fn fast_icase_verify(src: [u8], cand: u64, needle: [u8], ip: FastIcasePair) -> bool
+  pub fn fast_lit_find_from(src: [u8], from: u64, starts: u64, needle: [u8], lp: FastLitPair) -> u64
+  pub fn fast_lit_pair_from(needle: [u8], k1: u64, k2: u64, c1: u8, c2: u8) -> FastLitPair
+  pub fn fast_lit_pair_new(needle: [u8]) -> FastLitPair
+  pub fn fast_lit_repl_from(repl: [u8], m: u64) -> FastLitRepl requires repl.len >= m
+  pub fn fast_lit_replace_inplace( mut dst: [u8], starts: u64, hit: u64, needle: [u8], repl: [u8], lp: FastLitPair, ) -> (u64, u64)
+  pub fn fast_lit_spare_cap_lim(n: u64) -> u64
+  pub fn fast_lit_spare_max(n: u64, starts: u64, hit: u64, m: u64, repl_len: u64) -> Option<u64>
+  pub fn fast_lit_store_repl(mut dst: [u8], cand: u64, repl: [u8], m: u64, lr: FastLitRepl)
+  pub fn fast_lit_verify(src: [u8], cand: u64, needle: [u8], lp: FastLitPair) -> bool
+  pub fn fast_pair_mask128(a: [u8], b: [u8], at: u64, v1: simd<u8, 32>, v2: simd<u8, 32>) -> (bool, u64, u64)
+  pub fn fast_pair_mask128_m(a: [u8], b: [u8], at: u64, v1: simd<u8, 32>, vm1: simd<u8, 32>, v2: simd<u8, 32>, vm2: simd<u8, 32>) -> (bool, u64, u64)
+.blood/pkgs/e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d/find/forward.blood:
+  impl Eq for regex.FwdStep
+.blood/pkgs/e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d/match.blood:
+  pub struct CompileOptions
+  pub enum Dialect
+  impl Eq for regex.Dialect
+  pub struct Matcher
+  pub fn Matcher.compile(pattern: str, options: CompileOptions) -> Matcher fails { Refused }
+  pub fn Matcher.compile_with_unicode(pattern: str, tables: Unicode, options: CompileOptions) -> Matcher fails { Refused }
+  pub fn Matcher.from_parsed(parsed: Parsed, options: CompileOptions) -> Matcher fails { Refused }
+  pub fn Matcher.has_fast_wide_class(m: Matcher) -> bool
+  pub fn Matcher.has_flat_dfa(m: Matcher) -> bool
+  pub fn Matcher.has_teddy(m: Matcher) -> bool
+  pub fn Matcher.is_anchored(m: Matcher) -> bool
+  pub fn Matcher.prefilter(m: Matcher) -> Prefilter
+  pub fn Matcher.teddy_is_full(m: Matcher) -> bool
+  pub fn Matcher.uses_pike(m: Matcher) -> bool
+  impl Show for regex.Dialect
+  pub fn ascii() -> Unicode
+  pub fn is_word_scalar(c: u32) -> bool
+.blood/pkgs/e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d/match/find.blood:
+  pub fn Matcher.capture_index(m: Matcher, name: str) -> Option<u64>
+  pub fn Matcher.capture_names(m: Matcher) -> [str]
+  pub fn Matcher.captures(m: Matcher, hay: str) -> Option<Captures>
+  pub fn Matcher.captures_all(m: Matcher, hay: str) -> Vec<Captures>
+  pub fn Matcher.captures_at(m: Matcher, hay: str, from: u64) -> Option<Captures>
+  pub fn Matcher.find_all_bytes_into(m: Matcher, hay: [u8], mut out: buf<Span>)
+  pub fn Matcher.find_all_bytes_into_scratch(m: Matcher, hay: [u8], mut scratch: Scratch, mut out: buf<Span>)
+  pub fn Matcher.find_bytes_at(m: Matcher, hay: [u8], from: u64) -> Option<Span>
+  pub fn Matcher.find_bytes_at_scratch(m: Matcher, hay: [u8], from: u64, mut scratch: Scratch) -> Option<Span>
+  pub fn Matcher.is_match_bytes_at(m: Matcher, hay: [u8], from: u64) -> bool
+  pub fn Matcher.is_match_bytes_at_scratch(m: Matcher, hay: [u8], from: u64, mut scratch: Scratch) -> bool
+  pub fn Matcher.matches(m: Matcher, s: str) -> bool
+  pub fn Matcher.scratch(m: Matcher) -> Scratch
+  pub struct Scratch
+  pub fn Scratch.new() -> Scratch
+  pub struct Span
+  pub fn find(m: Matcher, s: str) -> Option<Span>
+  pub fn find_all(m: Matcher, s: str) -> buf<Span>
+  pub fn find_all_bytes(m: Matcher, d: [u8]) -> buf<Span>
+  pub fn find_all_bytes_raw(m: Matcher, d: [u8]) -> buf<Span>
+  pub fn find_at(m: Matcher, s: str, from: u64) -> Option<Span>
+  pub fn find_bytes(m: Matcher, d: [u8]) -> Option<Span>
+  pub fn is_match(m: Matcher, s: str) -> bool
+  pub fn is_match_bytes(m: Matcher, d: [u8]) -> bool
+  pub fn matches_bytes(m: Matcher, d: [u8]) -> bool
+  pub fn matches_empty_at(m: Matcher, d: [u8], at: u64) -> bool
+.blood/pkgs/e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d/match/scan.blood:
+  impl Eq for regex.UnStep
+  impl Eq for regex.UnWideStep
+  pub fn Matcher.next_candidate(m: Matcher, data: [u8], from: u64, to: u64) -> u64 requires from <= to && to <= data.len
+.blood/pkgs/e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d/parse.blood:
+  pub struct Parsed
+  pub fn Parsed.clear_lazy(mut parsed: Parsed)
+  pub fn Parsed.has_text_anchor(parsed: Parsed) -> bool
+  pub fn Parsed.info(parsed: Parsed) -> PatternInfo
+  pub fn Parsed.required_literal_sets(parsed: Parsed) -> Vec<Vec<str>>
+  pub struct PatternInfo
+  pub struct RequiredLiteral
+  pub fn analyze(pattern: str) -> PatternInfo fails { Refused }
+  pub fn analyze_options(pattern: str, fold: bool) -> PatternInfo fails { Refused }
+  pub fn analyze_runtime(pattern: str) -> PatternInfo fails { Refused }
+  pub fn parse(text: str, u: Unicode) -> Parsed fails { Refused }
+  pub fn parse_runtime(text: str) -> Parsed fails { Refused }
+  pub fn parse_runtime_bytes(text: str) -> Parsed fails { Refused }
+  pub fn parse_runtime_lossy(text: str) -> Parsed fails { Refused }
+  pub fn parse_runtime_with_unicode(text: str, u: Unicode) -> Parsed fails { Refused }
+  pub fn parse_unicode(text: str) -> Parsed fails { Refused }
+  pub fn parse_unicode_ucp(text: str) -> Parsed fails { Refused }
+.blood/pkgs/e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d/parse/sets.blood:
+  pub enum BudgetMode
+  pub struct Chars
+  impl std.Eq for regex.Refused
+  pub struct Refused
+  impl std.Show for regex.Refused
+  pub struct Unicode
+.blood/pkgs/e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d/pattern.blood:
+  pub struct Compiled
+  pub fn pattern(text: str, u: Unicode) -> Compiled fails { Refused }
+  pub fn pattern_unicode(text: str) -> Compiled fails { Refused }
+  pub fn scanner(c: Compiled) -> Scanner
+.blood/pkgs/e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d/pcre.blood:
+  pub struct MatchLimitExceeded
+  pub fn Parsed.allows_line_mode(parsed: Parsed, crlf: bool) -> bool
+  pub fn Parsed.allows_whole_buf(parsed: Parsed) -> bool
+  pub struct PcreMatcher
+  pub fn PcreMatcher.allows_line_mode(m: PcreMatcher, crlf: bool) -> bool
+  pub fn PcreMatcher.capture_index(m: PcreMatcher, name: str) -> Option<u32>
+  pub fn PcreMatcher.capture_names(m: PcreMatcher) -> [str]
+  pub fn PcreMatcher.captures_at(m: PcreMatcher, hay: [u8], at: u64) -> Option<Vec<Option<Span>>>
+  pub fn PcreMatcher.captures_at_scratch( m: PcreMatcher, hay: [u8], at: u64, mut sc: PcreScratch, ) -> Option<Vec<Option<Span>>>
+  pub fn PcreMatcher.count_all(m: PcreMatcher, hay: [u8], drop_eof_after_nl: bool) -> u64
+  pub fn PcreMatcher.find(m: PcreMatcher, hay: [u8]) -> Option<Span>
+  pub fn PcreMatcher.find_at(m: PcreMatcher, hay: [u8], at: u64) -> Option<Span>
+  pub fn PcreMatcher.find_at_scratch(m: PcreMatcher, hay: [u8], at: u64, mut sc: PcreScratch) -> Option<Span>
+  pub fn PcreMatcher.has_multiline_match(m: PcreMatcher, hay: [u8], drop_eof_after_nl: bool) -> bool
+  pub fn PcreMatcher.has_reset_start(m: PcreMatcher) -> bool
+  pub fn PcreMatcher.is_match(m: PcreMatcher, hay: [u8]) -> bool
+  pub fn PcreMatcher.scratch(m: PcreMatcher) -> PcreScratch
+  pub fn PcreMatcher.try_captures_at( m: PcreMatcher, hay: [u8], at: u64, ) -> Option<Vec<Option<Span>>> fails { MatchLimitExceeded }
+  pub fn PcreMatcher.try_captures_at_scratch( m: PcreMatcher, hay: [u8], at: u64, mut sc: PcreScratch, ) -> Option<Vec<Option<Span>>> fails { MatchLimitExceeded }
+  pub fn PcreMatcher.try_count_all( m: PcreMatcher, hay: [u8], drop_eof_after_nl: bool, ) -> u64 fails { MatchLimitExceeded }
+  pub fn PcreMatcher.try_find(m: PcreMatcher, hay: [u8]) -> Option<Span> fails { MatchLimitExceeded }
+  pub fn PcreMatcher.try_find_at(m: PcreMatcher, hay: [u8], at: u64) -> Option<Span> fails { MatchLimitExceeded }
+  pub fn PcreMatcher.try_find_at_scratch( m: PcreMatcher, hay: [u8], at: u64, mut sc: PcreScratch, ) -> Option<Span> fails { MatchLimitExceeded }
+  pub fn PcreMatcher.try_has_multiline_match( m: PcreMatcher, hay: [u8], drop_eof_after_nl: bool, ) -> bool fails { MatchLimitExceeded }
+  pub fn PcreMatcher.try_is_match(m: PcreMatcher, hay: [u8]) -> bool fails { MatchLimitExceeded }
+  pub struct PcreOptions
+  pub struct PcreScratch
+  pub fn PcreScratch.budget_exceeded(sc: PcreScratch) -> bool
+  pub fn compile_pcre(pattern: str) -> PcreMatcher fails { Refused }
+  pub fn compile_pcre_with(pattern: str, opts: PcreOptions) -> PcreMatcher fails { Refused }
+.blood/pkgs/e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d/pcre/prefilter.blood:
+  pub fn PcreMatcher.buf_candidate_is_start(m: PcreMatcher) -> bool
+  pub fn PcreMatcher.buf_prefilter_needs_scratch(m: PcreMatcher) -> bool
+  pub fn PcreMatcher.find_buf_candidate( m: PcreMatcher, data: [u8], from: u64, crlf: bool, mut sc: PcreScratch, ) -> u64
+  pub fn PcreMatcher.find_buf_candidate_fast(m: PcreMatcher, data: [u8], from: u64, crlf: bool) -> u64
+  pub fn PcreMatcher.has_buf_prefilter(m: PcreMatcher, crlf: bool) -> bool
+  pub fn PcreMatcher.line_passes_prefilter(m: PcreMatcher, line: [u8]) -> bool
+  pub fn PcreMatcher.min_line_bytes(m: PcreMatcher) -> u64
+.blood/pkgs/e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d/pcre/scan.blood:
+  pub struct PcreBreaks
+  pub fn needs_pcre(pattern: str) -> bool
+  pub fn pcre_literal_cr_at(pattern: str) -> Option<u64>
+  pub fn pcre_literal_nl_at(pattern: str) -> Option<u64>
+  pub fn pcre_only_semantics(pattern: str) -> bool
+.blood/pkgs/e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d/pike.blood:
+  pub struct Captures
+  pub fn Captures.get(c: Captures, idx: u64) -> Option<Span>
+  pub fn Captures.group(c: Captures, idx: u64) -> Option<(u64, u64)>
+  pub fn Captures.len(c: Captures) -> u64
+  pub fn Captures.name(c: Captures, name: str) -> Option<Span>
+  pub fn Captures.named(c: Captures, name: str) -> Option<(u64, u64)>
+  pub fn Captures.span(lo: u64, hi: u64) -> Captures
+  pub fn Captures.text(c: Captures, hay: str, idx: u64) -> Option<str>
+  pub struct Pike
+  pub fn Pike.work(p: Pike) -> PikeWork
+  pub struct PikeWork
+  pub fn captures(p: Pike, mut w: PikeWork, s: str) -> Option<Captures>
+  pub fn captures_all_bytes(p: Pike, mut w: PikeWork, d: [u8]) -> buf<Captures>
+  pub fn captures_bytes(p: Pike, mut w: PikeWork, d: [u8], from: u64) -> Option<Captures>
+  pub fn captures_bytes_span(p: Pike, mut w: PikeWork, d: [u8], span: Span) -> Option<Captures>
+  pub fn find_all_first_bytes(p: Pike, mut w: PikeWork, d: [u8]) -> buf<Span>
+  pub fn find_first_bytes(p: Pike, mut w: PikeWork, d: [u8], from: u64) -> Option<Span>
+  pub fn pike(text: str, u: Unicode) -> Pike fails { Refused }
+  pub fn pike_captures_all_bytes(m: Matcher, d: [u8]) -> buf<Captures>
+  pub fn pike_captures_all_bytes_raw(m: Matcher, d: [u8]) -> buf<Captures>
+  pub fn pike_find_all_bytes(m: Matcher, d: [u8]) -> buf<Span>
+  pub fn pike_find_all_bytes_raw(m: Matcher, d: [u8]) -> buf<Span>
+  pub fn pike_from_parsed(parsed: Parsed) -> Pike fails { Refused }
+  pub fn pike_unicode(text: str) -> Pike fails { Refused }
+.blood/pkgs/e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d/pike/template.blood:
+  pub fn expand_template(tpl: str, hay: [u8], caps: Captures) -> std.bytes.Bytes
+  pub fn expand_template_into(tpl: str, hay: [u8], caps: Captures, mut out: std.bytes.Bytes)
+  pub fn template_needs_captures(tpl: str) -> bool
+  pub fn validate_template(tpl: str, names: [str], captures: u64) fails { Refused }
+.blood/pkgs/e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d/prefilter.blood:
+  pub const BYTE_FREQ: [u16; 256]
+  pub struct ByteMask
+  pub fn ByteMask.allows(m: ByteMask, b: u8) -> bool
+  pub enum Prefilter
+  pub struct ReqByte
+.blood/pkgs/e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d/regex.blood:
+  pub struct Alphabet
+  pub enum Cut
+  pub struct Edge
+  pub fn Edge.next(e: Edge) -> u64
+  pub fn Edge.runs(e: Edge) -> bool
+  pub fn Edge.saves(e: Edge) -> bool
+  pub struct Run
+  pub struct Scanner
+  pub fn Scanner.empty() -> Scanner
+  pub fn Scanner.from_tables( first: [u16; 128], eof: u64, move edges: buf<Edge>, move pages: buf<u16>, move cells: buf<u8>, move runs: buf<Run>, ) -> Option<Scanner>
+  pub struct Table
+  pub fn end(s: Scanner, d: [u8], i: u64) -> u64
+  pub fn end_open(s: Scanner, d: [u8], i: u64) -> Cut
+  pub fn reader(t: Table, alphabet: Alphabet) -> Scanner
+  pub fn reader_tables_valid(t: Table, alphabet: Alphabet) -> bool
+.blood/pkgs/e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d/teddy.blood:
+  pub enum MatchKind
+  pub struct MultiMatch
+  pub struct Teddy
+  pub fn Teddy.find(t: Teddy, haystack: [u8]) -> Option<MultiMatch>
+  pub fn Teddy.find_all(t: Teddy, haystack: [u8]) -> Vec<MultiMatch>
+  pub fn Teddy.find_all_longest(t: Teddy, haystack: [u8]) -> Vec<MultiMatch>
+  pub fn Teddy.find_at(t: Teddy, haystack: [u8], from: u64) -> Option<MultiMatch>
+  pub fn Teddy.find_candidate_at(t: Teddy, haystack: [u8], from: u64) -> u64
+  pub fn Teddy.find_longest_at(t: Teddy, haystack: [u8], from: u64) -> Option<MultiMatch>
+  pub fn Teddy.find_with_kind(t: Teddy, haystack: [u8], from: u64, kind: MatchKind) -> Option<MultiMatch>
+  pub fn Teddy.from_bytes(needles: [std.bytes.Bytes], ascii_case_insensitive: bool) -> Option<Teddy>
+  pub fn Teddy.from_strs(needles: [str], ascii_case_insensitive: bool) -> Option<Teddy>
+  pub fn Teddy.from_vecs(needles: Vec<Vec<u8>>, ascii_case_insensitive: bool) -> Option<Teddy>
+  pub fn Teddy.is_fat(t: Teddy) -> bool
+  pub fn Teddy.is_folded(t: Teddy) -> bool
+  pub fn Teddy.is_match(t: Teddy, haystack: [u8]) -> bool
+  pub fn Teddy.len(t: Teddy) -> u64
+  pub fn Teddy.matches_whole(t: Teddy, haystack: [u8]) -> bool
+  pub fn Teddy.min_len(t: Teddy) -> u64
+.blood/pkgs/e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d/ucd/scripts.blood:
+  pub const regex.ucd.SCRIPT_NAMES: [str; 237]
+  pub fn regex.ucd.gcb_kind(c: u32) -> u8
+  pub fn regex.ucd.has_script(raw_name: str) -> bool
+  pub fn regex.ucd.has_script_ext(raw_name: str) -> bool
+  pub fn regex.ucd.hex_digit_ranges() -> buf<regex.Chars>
+  pub fn regex.ucd.in_script(raw_name: str, c: u32) -> bool
+  pub fn regex.ucd.incb_kind(c: u32) -> u8
+  pub fn regex.ucd.is_prefix_len(raw: str) -> u64
+  pub fn regex.ucd.lookup_age_chars(raw_name: str) -> Option<buf<regex.Chars>>
+  pub fn regex.ucd.lookup_prefixed_script_ext_chars(raw_name: str) -> Option<buf<regex.Chars>>
+  pub fn regex.ucd.lookup_script(raw_name: str) -> Option<buf<u32>>
+  pub fn regex.ucd.lookup_script_chars(raw_name: str) -> Option<buf<regex.Chars>>
+  pub fn regex.ucd.lookup_script_ext_chars(raw_name: str) -> Option<buf<regex.Chars>>
+  pub fn regex.ucd.normalize_prop_name(raw: str) -> str
+  pub fn regex.ucd.pcre_graph_ranges() -> buf<regex.Chars>
+  pub fn regex.ucd.pcre_print_ranges() -> buf<regex.Chars>
+  pub fn regex.ucd.script_chars(norm_name: str) -> Option<buf<regex.Chars>>
+  pub fn regex.ucd.script_ranges(norm_name: str) -> Option<buf<u32>>
+  pub fn regex.ucd.script_table(norm_name: str) -> Option<str>
+.blood/pkgs/e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d/ucd/ucd.blood:
+  pub struct regex.ucd.Fold
+  pub const regex.ucd.GC_CS: u64
+  pub const regex.ucd.GC_LT: u64
+  pub const regex.ucd.GC_LU: u64
+  pub struct regex.ucd.Range
+  pub fn regex.ucd.decode_gc() -> buf<u64>
+  pub fn regex.ucd.digit_ranges() -> buf<regex.Chars>
+  pub fn regex.ucd.folds(s: [u8]) -> Vec<regex.ucd.Fold> fails { std.Malformed }
+  pub fn regex.ucd.gc_mask(name: str) -> u64
+  pub fn regex.ucd.gc_mask_fold(raw: str) -> u64
+  pub fn regex.ucd.gc_mask_long(raw: str) -> u64
+  pub fn regex.ucd.general_ranges(name: str) -> buf<regex.Chars>
+  pub fn regex.ucd.general_ranges_from(table: [u64], mask: u64) -> buf<regex.Chars>
+  pub fn regex.ucd.is_word(c: u32) -> bool
+  pub fn regex.ucd.ranges(s: [u8]) -> Vec<regex.ucd.Range> fails { std.Malformed }
+  pub fn regex.ucd.simple_folds() -> buf<regex.ucd.Fold>
+  pub fn regex.ucd.space_ranges() -> buf<regex.Chars>
+  pub fn regex.ucd.word_ranges() -> buf<regex.Chars>
