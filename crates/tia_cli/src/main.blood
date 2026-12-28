@@ -242,7 +242,7 @@ priv fn tool_card_from_result(
 priv fn run_tui_streaming(
     provider: tia_llm.ProviderConfig,
     prompt: str,
-) -> u8 needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Process, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
+) -> u8 needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Stdio, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
     let state: tia_tui.TuiState = tia_tui.TuiState.live(provider.model, prompt)
     let wake: terminal.WakeChannel = terminal.WakeChannel.open()
     defer terminal.WakeChannel.close(move wake)

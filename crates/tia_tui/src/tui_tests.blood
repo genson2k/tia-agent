@@ -206,17 +206,29 @@ test "mouse wheel scrolls smoothly and clicking cards or branches selects them" 
     }
     assert tia_motion.scroll_row(state.motion) < y_down
 
-    // Click on first timeline card (row 2..3) via TestApp.click -> SelectItem
-    let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 28u16)
-    app.draw { mut v => draw(state, mut v) }
-    if app.click(10u16, 3u16) is .Some(mi) {
-        let _ = update(mut state, app.rt.view.msgs[mi.to_u64()])
+    // Simple click (PRESS + RELEASE at same cell) selects timeline card #0
+    let press_card: terminal.Event = terminal.Event.Mouse {
+        kind: terminal.MOUSE_PRESS,
+        button: 0u8,
+        col: 10u32,
+        row: 3u32,
+        mods: 0u8,
     }
+    let release_card: terminal.Event = terminal.Event.Mouse {
+        kind: terminal.MOUSE_RELEASE,
+        button: 0u8,
+        col: 10u32,
+        row: 3u32,
+        mods: 0u8,
+    }
+    let _ = on_key(mut state, press_card)
+    let _ = on_key(mut state, release_card)
     assert state.selected_item is .Some(_)
+    let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 28u16)
     app.draw { mut v => draw(state, mut v) }
     assert app.contains("Selected #")
 
-    // Click branch badge / drawer branch row switches active branch
+    // Click branch drawer row switches active branch
     let _ = update(mut state, TuiMsg.ToggleDrawer)
     for i in 0..25 {
         let _ = update(mut state, TuiMsg.Tick { dt_ms: 16u64 })
@@ -227,4 +239,90 @@ test "mouse wheel scrolls smoothly and clicking cards or branches selects them" 
         let _ = update(mut state, app.rt.view.msgs[mi.to_u64()])
     }
     assert state.active_branch == "main"
+}
+
+test "scrollbar thumb drag scrolls smoothly and drag-select copies highlighted text via OSC 52" {
+    let state: TuiState = TuiState.demo()
+    state.viewport_cols = 100u32
+    state.viewport_rows = 28u32
+    for i in 0..10 {
+        let _ = update(mut state, TuiMsg.ToolCardAdd {
+            kind: "tool",
+            title: "task_$i",
+            body: "alpha beta gamma $i\ndelta epsilon $i",
+            badge: "TOOL",
+            is_error: false,
+            diff_lines: Vec.new<str>(),
+        })
+    }
+
+    // 1. Drag scrollbar thumb on rightmost column (col=99) from row 4 down to row 20
+    let sb_press: terminal.Event = terminal.Event.Mouse {
+        kind: terminal.MOUSE_PRESS,
+        button: 0u8,
+        col: 99u32,
+        row: 4u32,
+        mods: 0u8,
+    }
+    let sb_drag: terminal.Event = terminal.Event.Mouse {
+        kind: terminal.MOUSE_DRAG,
+        button: 0u8,
+        col: 99u32,
+        row: 20u32,
+        mods: 0u8,
+    }
+    let sb_rel: terminal.Event = terminal.Event.Mouse {
+        kind: terminal.MOUSE_RELEASE,
+        button: 0u8,
+        col: 99u32,
+        row: 20u32,
+        mods: 0u8,
+    }
+    let _ = on_key(mut state, sb_press)
+    assert state.dragging_scrollbar
+    let y1: u32 = tia_motion.scroll_row(state.motion)
+    let _ = on_key(mut state, sb_drag)
+    let y2: u32 = tia_motion.scroll_row(state.motion)
+    assert y2 > y1
+    let _ = on_key(mut state, sb_rel)
+    assert !state.dragging_scrollbar
+    assert state.toast_text.contains("Scrollbar")
+
+    // 2. Drag back to top, then click-drag across text on row 3 (card 0 body) to highlight + copy
+    let _ = update(mut state, TuiMsg.ScrollToTop)
+    state.motion.scroll_y.x = 0.0
+    state.motion.scroll_y.to = 0.0
+    let sel_press: terminal.Event = terminal.Event.Mouse {
+        kind: terminal.MOUSE_PRESS,
+        button: 0u8,
+        col: 3u32,
+        row: 3u32,
+        mods: 0u8,
+    }
+    let sel_drag: terminal.Event = terminal.Event.Mouse {
+        kind: terminal.MOUSE_DRAG,
+        button: 0u8,
+        col: 28u32,
+        row: 3u32,
+        mods: 0u8,
+    }
+    let sel_rel: terminal.Event = terminal.Event.Mouse {
+        kind: terminal.MOUSE_RELEASE,
+        button: 0u8,
+        col: 28u32,
+        row: 3u32,
+        mods: 0u8,
+    }
+    let _ = on_key(mut state, sel_press)
+    let _ = on_key(mut state, sel_drag)
+    assert state.selection.active
+    let app: tui.TestApp<TuiMsg> = tui.TestApp.new<TuiMsg>(100u16, 28u16)
+    app.draw { mut v => draw(state, mut v) }
+    assert app.contains("Refactor patch engine")
+
+    let _ = on_key(mut state, sel_rel)
+    assert !state.selection.dragging
+    assert state.clipboard_text.contains("Refactor patch")
+    assert state.pending_osc52.starts_with("\x1b]52;c;")
+    assert state.toast_text.contains("OSC 52")
 }

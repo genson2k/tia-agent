@@ -165,18 +165,182 @@ pub fn draw_neon_header<Msg>(
     }
 }
 
-/// Draw the scrollable timeline stream: clickable cards, tool badges, streaming text
-/// with cyan cursor, and syntax-tinted diff hunks gated by spring reveal visibility.
+/// Active mouse drag text-selection range in timeline content coordinates.
+@derive(Copy, Eq, Show)
+pub struct TextSelection {
+    pub active: bool,
+    pub dragging: bool,
+    pub anchor_col: u32,
+    pub anchor_row: u32,
+    pub focus_col: u32,
+    pub focus_row: u32,
+}
+
+pub fn TextSelection.none() -> TextSelection {
+    TextSelection {
+        active: false,
+        dragging: false,
+        anchor_col: 0u32,
+        anchor_row: 0u32,
+        focus_col: 0u32,
+        focus_row: 0u32,
+    }
+}
+
+/// Ordered normalized endpoints `(start_row, start_col, end_row, end_col)`.
+pub fn selection_bounds(sel: TextSelection) -> (u32, u32, u32, u32) {
+    if sel.anchor_row < sel.focus_row {
+        (sel.anchor_row, sel.anchor_col, sel.focus_row, sel.focus_col)
+    } else if sel.anchor_row > sel.focus_row {
+        (sel.focus_row, sel.focus_col, sel.anchor_row, sel.anchor_col)
+    } else if sel.anchor_col <= sel.focus_col {
+        (sel.anchor_row, sel.anchor_col, sel.focus_row, sel.focus_col)
+    } else {
+        (sel.focus_row, sel.focus_col, sel.anchor_row, sel.anchor_col)
+    }
+}
+
+/// Flatten timeline items + live streaming text into `(card_index_or_max, row_text)`
+/// so rendering, click hit-testing, and text-selection copy share exact row coordinates.
+pub fn timeline_row_map(items: [TimelineItem], streaming_text: str) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = Vec.new<(u64, str)>()
+    for i in 0..items.len() {
+        let item: TimelineItem = items[i]
+        out.push((i, item.title.clone()))
+        if !item.body.is_empty() {
+            for ln in item.body.lines() {
+                out.push((i, ln.clone()))
+            }
+        }
+        for dl in item.diff_lines {
+            out.push((i, dl.clone()))
+        }
+    }
+    if !streaming_text.is_empty() {
+        out.push((std.u64.MAX, "assistant · streaming"))
+        for sl in streaming_text.lines() {
+            out.push((std.u64.MAX, sl.clone()))
+        }
+    }
+    out
+}
+
+priv fn slice_cols_utf8(line: str, start_c: u32, end_c: u32, to_end: bool) -> (u64, u64) {
+    let n: u64 = line.len()
+    if n == 0u64 {
+        return (0u64, 0u64)
+    }
+    // Timeline card left gutter: 1 padding + 1 border + 1 card padding = 3 cols
+    let lo_raw: u64 = if start_c > 3u32 { (start_c - 3u32).to_u64() } else { 0u64 }
+    let lo: u64 = if lo_raw >= n { n } else { line.floor_char_boundary(lo_raw) }
+    let hi: u64 = if to_end {
+        n
+    } else {
+        let hi_raw: u64 = if end_c >= 3u32 { (end_c - 3u32 + 1u32).to_u64() } else { 0u64 }
+        if hi_raw >= n { n } else { line.floor_char_boundary(hi_raw) }
+    }
+    if hi < lo { (lo, lo) } else { (lo, hi) }
+}
+
+/// Extract exact highlighted text across selected timeline rows.
+pub fn extract_selected_text(items: [TimelineItem], streaming_text: str, sel: TextSelection) -> str {
+    if !sel.active {
+        return ""
+    }
+    let (r0, c0, r1, c1) = selection_bounds(sel)
+    let rows = timeline_row_map(items, streaming_text)
+    let out: str = ""
+    for r in r0..=r1 {
+        let ru: u64 = r.to_u64()
+        if ru >= rows.len() {
+            break
+        }
+        let text: str = rows[ru].1
+        let start_c: u32 = if r == r0 { c0 } else { 0u32 }
+        let to_end: bool = r < r1
+        let end_c: u32 = if r == r1 { c1 } else { 0u32 }
+        let (lo, hi) = slice_cols_utf8(text, start_c, end_c, to_end)
+        if !out.is_empty() {
+            out.push("\n")
+        }
+        if hi > lo {
+            out.push(text[lo..hi])
+        }
+    }
+    out
+}
+
+/// Build an OSC 52 terminal clipboard escape sequence (`\x1b]52;c;<base64>\x07`).
+pub fn osc52_sequence(text: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    let b64: str = std.enc.base64_str(bytes.view_of(), std.enc.Base64.Standard)
+    "\x1b]52;c;$b64\x07"
+}
+
+@derive(Copy)
+priv struct LinePaint {
+    fg: tui.Color,
+    bg: tui.Color,
+    bold: bool,
+}
+
+priv fn draw_selectable_line<Msg>(
+    mut v: tui.View<Msg>,
+    line: str,
+    row_idx: u32,
+    sel: TextSelection,
+    paint: LinePaint,
+) {
+    if !sel.active {
+        v.text(
+            line,
+            tui.TextOptions { foreground: paint.fg, background: paint.bg, bold: paint.bold },
+        )
+        return
+    }
+    let (r0, c0, r1, c1) = selection_bounds(sel)
+    if row_idx < r0 || row_idx > r1 {
+        v.text(
+            line,
+            tui.TextOptions { foreground: paint.fg, background: paint.bg, bold: paint.bold },
+        )
+        return
+    }
+    let start_c: u32 = if row_idx == r0 { c0 } else { 0u32 }
+    let to_end: bool = row_idx < r1
+    let end_c: u32 = if row_idx == r1 { c1 } else { 0u32 }
+    let (lo, hi) = slice_cols_utf8(line, start_c, end_c, to_end)
+    if hi <= lo {
+        v.text(
+            line,
+            tui.TextOptions { foreground: paint.fg, background: paint.bg, bold: paint.bold },
+        )
+        return
+    }
+    v.rich(tui.TextOptions { foreground: paint.fg, background: paint.bg }) { mut v =>
+        if lo > 0u64 {
+            v.span(line[0..lo], tui.Style { foreground: paint.fg, background: paint.bg, bold: paint.bold })
+        }
+        v.span(line[lo..hi], tui.Style { foreground: bg_obsidian(), background: neon_cyan(), bold: true })
+        if hi < line.len() {
+            v.span(line[hi..line.len()], tui.Style { foreground: paint.fg, background: paint.bg, bold: paint.bold })
+        }
+    }
+}
+
+/// Draw the scrollable timeline stream: cards, drag-highlighted text selection,
+/// tool badges, streaming text with cyan cursor, and staggered diff hunks.
 pub fn draw_timeline<Msg>(
     mut v: tui.View<Msg>,
     items: [TimelineItem],
     streaming_text: str,
     motion_state: tia_motion.MotionState,
     selected_item: Option<u64>,
-    on_select: fn(u64) -> Msg,
+    selection: TextSelection,
 ) {
     let total_hunks: u64 = count_diff_hunks(items)
     let hunk_cursor: u64 = 0
+    let cur_row: u32 = 0u32
     let n: u64 = items.len()
     let scroll_y: u32 = tia_motion.scroll_row(motion_state)
     v.scroll(
@@ -247,14 +411,19 @@ pub fn draw_timeline<Msg>(
                         },
                     )
                 }
+                cur_row += 1u32
                 if !item.body.is_empty() {
-                    v.text(
-                        item.body,
-                        tui.TextOptions {
-                            foreground: ink_primary(),
-                            wrap: true,
-                        },
-                    )
+                    let body_lines = item.body.lines()
+                    for bl in body_lines {
+                        draw_selectable_line(
+                            mut v,
+                            bl,
+                            cur_row,
+                            selection,
+                            LinePaint { fg: ink_primary(), bg: card_bg, bold: false },
+                        )
+                        cur_row += 1u32
+                    }
                 }
                 let lines: Vec<str> = item.diff_lines
                 let ln: u64 = lines.len()
@@ -282,18 +451,17 @@ pub fn draw_timeline<Msg>(
                         } else {
                             (ink_muted(), false)
                         }
-                        v.text(
+                        draw_selectable_line(
+                            mut v,
                             line,
-                            tui.TextOptions {
-                                foreground: fg,
-                                background: card_bg,
-                                bold,
-                            },
+                            cur_row,
+                            selection,
+                            LinePaint { fg: fg, bg: card_bg, bold: bold },
                         )
                     }
+                    cur_row += 1u32
                 }
             }
-            v.on_click(on_select(i))
         }
         if !streaming_text.is_empty() {
             v.col_keyed(
@@ -602,7 +770,7 @@ pub fn draw_footer<Msg>(
             }
         }
         v.text(
-            "Ctrl+K Palette · Ctrl+B Branches · Wheel/Click · q Quit",
+            "Ctrl+K Palette · Ctrl+B Branches · Drag/Copy · q Quit",
             tui.TextOptions { foreground: ink_muted(), dim: true },
         )
     }

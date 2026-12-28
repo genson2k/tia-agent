@@ -55,6 +55,12 @@ pub struct TuiState {
     pub stream_done: bool,
     pub follow_tail: bool,
     pub selected_item: Option<u64>,
+    pub selection: TextSelection,
+    pub dragging_scrollbar: bool,
+    pub viewport_cols: u32,
+    pub viewport_rows: u32,
+    pub clipboard_text: str,
+    pub pending_osc52: str,
     pub demo_step: u64,
 }
 
@@ -118,12 +124,14 @@ pub fn TuiState.new(model_name: str) -> TuiState {
         stream_done: false,
         follow_tail: true,
         selected_item: .None,
+        selection: TextSelection.none(),
+        dragging_scrollbar: false,
+        viewport_cols: 100u32,
+        viewport_rows: 30u32,
+        clipboard_text: "",
+        pending_osc52: "",
         demo_step: 0u64,
     }
-}
-
-priv fn msg_select_item(idx: u64) -> TuiMsg {
-    TuiMsg.SelectItem { idx }
 }
 
 priv fn msg_switch_branch(idx: u64) -> TuiMsg {
@@ -282,6 +290,12 @@ pub fn TuiState.demo() -> TuiState {
         stream_done: false,
         follow_tail: false,
         selected_item: .None,
+        selection: TextSelection.none(),
+        dragging_scrollbar: false,
+        viewport_cols: 100u32,
+        viewport_rows: 30u32,
+        clipboard_text: "",
+        pending_osc52: "",
         demo_step: 0u64,
     }
 
@@ -339,7 +353,7 @@ pub fn draw(s: TuiState, mut v: tui.View<TuiMsg>) {
                 s.stream_rendered,
                 s.motion,
                 s.selected_item,
-                msg_select_item,
+                s.selection,
             )
             let dcols: u64 = tia_motion.drawer_cols(s.motion)
             if s.drawer_open || dcols > 0 {
@@ -649,10 +663,55 @@ pub fn update(mut s: TuiState, msg: TuiMsg) -> tui.Action {
     }
 }
 
-/// Route a decoded terminal key or mouse event to state updates.
+priv fn timeline_bounds(s: TuiState) -> (u32, u32, u32) {
+    let top: u32 = 2u32
+    let bottom: u32 = if s.viewport_rows > 5u32 { s.viewport_rows - 3u32 } else { 4u32 }
+    let drawer_w: u32 = tia_motion.drawer_cols(s.motion).to_u32()
+    let right_col: u32 = if s.viewport_cols > drawer_w + 1u32 {
+        s.viewport_cols - drawer_w - 1u32
+    } else if s.viewport_cols > 1u32 {
+        s.viewport_cols - 1u32
+    } else {
+        1u32
+    }
+    (top, bottom, right_col)
+}
+
+priv fn apply_scrollbar_drag(mut s: TuiState, row: u32, snap_now: bool) {
+    let (top, bottom, _sb_col) = timeline_bounds(s)
+    let span: u32 = if bottom > top + 1u32 { bottom - top - 1u32 } else { 1u32 }
+    let clamped_row: u32 = if row < top { top } else if row >= bottom { bottom - 1u32 } else { row }
+    let ratio: f32 = (clamped_row - top).to_f32() / span.to_f32()
+    let max_y: f32 = max_scroll_row(s)
+    let target: f32 = ratio * max_y
+    s.follow_tail = ratio >= 0.98
+    tia_motion.set_scroll_target(mut s.motion, target)
+    if snap_now {
+        s.motion.scroll_y.x = target
+        s.motion.scroll_y.v = 0.0
+    }
+}
+
+priv fn commit_clipboard_copy(mut s: TuiState, text: str) {
+    if text.is_empty() {
+        return
+    }
+    let n: u64 = text.len()
+    s.clipboard_text = text.clone()
+    s.pending_osc52 = osc52_sequence(text)
+    s.toast_text = "Copied $n chars (OSC 52)"
+    tia_motion.trigger_toast(mut s.motion)
+}
+
+/// Route a decoded terminal key, resize, or mouse event to state updates.
 pub fn on_key(mut s: TuiState, ev: terminal.Event) -> tui.Action {
     match ev {
-        .Mouse { kind, .. } => {
+        .Resize { cols, rows, .. } => {
+            if cols > 0u32 { s.viewport_cols = cols }
+            if rows > 0u32 { s.viewport_rows = rows }
+            return tui.Action.Redraw
+        }
+        .Mouse { kind, button, col, row, .. } => {
             if kind == terminal.MOUSE_SCROLL_UP {
                 if s.palette_open {
                     return update(mut s, TuiMsg.PrevPaletteItem)
@@ -665,9 +724,97 @@ pub fn on_key(mut s: TuiState, ev: terminal.Event) -> tui.Action {
                 }
                 return update(mut s, TuiMsg.ScrollBy { delta: 3i64 })
             }
+            if s.palette_open {
+                return tui.Action.None
+            }
+            let (top, bottom, sb_col) = timeline_bounds(s)
+            if kind == terminal.MOUSE_PRESS && button == 0u8 {
+                if row >= top && row < bottom {
+                    if col + 1u32 >= sb_col && col <= sb_col {
+                        s.dragging_scrollbar = true
+                        s.selection = TextSelection.none()
+                        apply_scrollbar_drag(mut s, row, true)
+                        return tui.Action.Redraw
+                    }
+                    if col < sb_col {
+                        let content_row: u32 = (row - top) + tia_motion.scroll_row(s.motion)
+                        s.dragging_scrollbar = false
+                        s.selection = TextSelection {
+                            active: false,
+                            dragging: true,
+                            anchor_col: col,
+                            anchor_row: content_row,
+                            focus_col: col,
+                            focus_row: content_row,
+                        }
+                        return tui.Action.Redraw
+                    }
+                }
+                return tui.Action.None
+            }
+            if kind == terminal.MOUSE_DRAG {
+                if s.dragging_scrollbar {
+                    apply_scrollbar_drag(mut s, row, true)
+                    return tui.Action.Redraw
+                }
+                if s.selection.dragging {
+                    let clamped_r: u32 = if row < top { top } else if row >= bottom { bottom - 1u32 } else { row }
+                    let content_row: u32 = (clamped_r - top) + tia_motion.scroll_row(s.motion)
+                    s.selection.focus_col = col
+                    s.selection.focus_row = content_row
+                    s.selection.active = true
+                    s.follow_tail = false
+                    return tui.Action.Redraw
+                }
+                return tui.Action.None
+            }
+            if kind == terminal.MOUSE_RELEASE {
+                if s.dragging_scrollbar {
+                    s.dragging_scrollbar = false
+                    let r_now: u32 = tia_motion.scroll_row(s.motion)
+                    s.toast_text = "Scrollbar → row $r_now"
+                    tia_motion.trigger_toast(mut s.motion)
+                    return tui.Action.Redraw
+                }
+                if s.selection.dragging {
+                    s.selection.dragging = false
+                    if s.selection.active {
+                        let copied: str = extract_selected_text(s.items.view_of(), s.stream_rendered, s.selection)
+                        if !copied.is_empty() {
+                            commit_clipboard_copy(mut s, copied)
+                        }
+                        return tui.Action.Redraw
+                    }
+                    // Simple click (no drag): select the clicked timeline card!
+                    let rows = timeline_row_map(s.items.view_of(), s.stream_rendered)
+                    let target_row: u64 = s.selection.anchor_row.to_u64()
+                    if target_row < rows.len() {
+                        let card_idx: u64 = rows[target_row].0
+                        if card_idx != std.u64.MAX {
+                            return update(mut s, TuiMsg.SelectItem { idx: card_idx })
+                        }
+                    }
+                    return tui.Action.Redraw
+                }
+                return tui.Action.None
+            }
             return tui.Action.None
         }
         _ => (),
+    }
+    if tui.matches_chord(tui.chord('y', 0), ev) {
+        if s.selection.active {
+            let copied: str = extract_selected_text(s.items.view_of(), s.stream_rendered, s.selection)
+            commit_clipboard_copy(mut s, copied)
+            return tui.Action.Redraw
+        }
+        if s.selected_item is .Some(idx) {
+            if s.items.get_cloned(idx) is .Some(item) {
+                let text: str = if !item.body.is_empty() { item.body } else { item.title }
+                commit_clipboard_copy(mut s, text)
+                return tui.Action.Redraw
+            }
+        }
     }
     if tui.matches_chord(tui.chord('q', 0), ev) {
         return tui.Action.Quit
@@ -727,12 +874,12 @@ pub fn on_key(mut s: TuiState, ev: terminal.Event) -> tui.Action {
 }
 
 /// Run the interactive Cyber-Neon TUI wired to an external async `inbox` + `wake` channel
-/// (used for live SSE token streaming + 60fps `StreamPacer` motion ticks).
+/// (used for live SSE token streaming + 60fps `StreamPacer` motion ticks + OSC 52 copy).
 pub fn run_interactive_with_channel(
     mut state: TuiState,
     inbox: std.sync.Channel<TuiMsg>,
     wake: terminal.WakeChannel,
-) -> u8 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
+) -> u8 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env, std.sys.Stdio } {
     let config: tui.RunConfig = tui.RunConfig {
         title: "TIA-Agent · Neon TUI",
         tick_ms: 16u64,
@@ -750,15 +897,29 @@ pub fn run_interactive_with_channel(
         config,
         wake,
         inbox,
-        { mut s, mut v => draw(s, mut v) },
+        { mut s, mut v =>
+            if v.cols > 0u16 { s.viewport_cols = v.cols.to_u32() }
+            if v.rows > 0u16 { s.viewport_rows = v.rows.to_u32() }
+            draw(s, mut v)
+        },
         { mut s, move msg => update(mut s, msg) },
-        { mut s, ev, _ => on_key(mut s, ev) },
+        { mut s, ev, _ =>
+            let act: tui.Action = on_key(mut s, ev)
+            if !s.pending_osc52.is_empty() {
+                let seq: str = std.mem.take(mut s.pending_osc52)
+                match try std.sys.Stdio.write_out(seq) {
+                    .Ok(_) => (),
+                    .Err(_) => (),
+                }
+            }
+            act
+        },
     )
     if status == 0 { 0 } else { 1 }
 }
 
 /// Run the interactive Cyber-Neon TUI on the host terminal.
-pub fn run_interactive(mut state: TuiState) -> u8 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
+pub fn run_interactive(mut state: TuiState) -> u8 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env, std.sys.Stdio } {
     let wake: terminal.WakeChannel = terminal.WakeChannel.open()
     defer terminal.WakeChannel.close(move wake)
     let inbox: std.sync.Channel<TuiMsg> = std.sync.Channel.new<TuiMsg>(64u64)
